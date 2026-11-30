@@ -296,7 +296,7 @@ class BakeoffController:
                 "pass_detail": self._pass_detail,
                 "fetch_detail": self._fetch_detail,
                 "speed_mbps": speed,
-                "hf_token_set": self._hf_token_present,
+                "hf_token_set": _has_saved_hf_token(),
                 "report_exists": REPORT_PATH.is_file(),
                 "report_path": str(REPORT_PATH),
                 "gpu": _gpu_snapshot(),
