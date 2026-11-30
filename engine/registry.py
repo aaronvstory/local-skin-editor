@@ -8,6 +8,9 @@ New models can be registered with register_model() without changing UI or API co
 from __future__ import annotations
 
 import gc
+import json
+import re
+import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
@@ -33,6 +36,15 @@ class ModelSpec:
     vram_gb_est: float = 9.5
     mac_16gb_fit: str = "Yes"
     description: str = ""
+    steps: int = 4
+    identity_cos_est: Optional[float] = None
+    eta_4090_s: str = "~9s"
+    eta_4080_s: str = "~13s"
+    eta_m1_pro_s: str = "~45s"
+    best_for: str = ""
+    capabilities: List[str] = field(default_factory=list)
+    pipeline_type: str = "flux2_klein"
+    custom: bool = False
     extra_repos: List[str] = field(default_factory=list)
 
 
@@ -156,6 +168,14 @@ class Flux2KleinEngine(BaseSkinEngine):
         supports_expand=True,
         vram_gb_est=9.2,
         mac_16gb_fit="Yes (4-step offload)",
+        steps=4,
+        identity_cos_est=96.5,
+        eta_4090_s="~9s",
+        eta_4080_s="~13s",
+        eta_m1_pro_s="~38-55s",
+        best_for="Natural matte skin pores + Generative Expand",
+        capabilities=["Skin Realism", "Generative Expand", "Live Texture"],
+        pipeline_type="flux2_klein",
         description="4-step editing-native FLUX.2 model. Best natural skin pores, fastest, Apache 2.0, supports 72 MB Local Expand LoRA.",
     )
 
@@ -289,6 +309,14 @@ class RealVisXLEngine(BaseSkinEngine):
         supports_expand=False,
         vram_gb_est=10.5,
         mac_16gb_fit="Yes (native MPS)",
+        steps=20,
+        identity_cos_est=96.1,
+        eta_4090_s="~12s",
+        eta_4080_s="~17s",
+        eta_m1_pro_s="~45-60s",
+        best_for="Smaller 6.5 GB disk footprint",
+        capabilities=["Skin Realism", "Live Texture"],
+        pipeline_type="sdxl_img2img",
         description="Optional lightweight SDXL fallback (~6.5 GB). Softer cheek pores than FLUX.2 klein 4B.",
     )
 
@@ -355,6 +383,14 @@ OUTPAINT_LORA_SPEC = ModelSpec(
     supports_expand=True,
     vram_gb_est=0.1,
     mac_16gb_fit="Yes (72.5 MB LoRA)",
+    steps=4,
+    identity_cos_est=None,
+    eta_4090_s="~7s",
+    eta_4080_s="~10s",
+    eta_m1_pro_s="~35-50s",
+    best_for="Seamless 3:4 / 9:16 / 16:9 local border generation",
+    capabilities=["Generative Expand", "Native Pixel Lock"],
+    pipeline_type="flux2_klein_lora",
     description="72.5 MB Apache 2.0 outpainting LoRA by fal.ai. Reuses FLUX.2 klein 4B for seamless 3:4 / 9:16 generative expand.",
 )
 
@@ -368,10 +404,130 @@ AUX_MODELS: Dict[str, ModelSpec] = {
     OUTPAINT_LORA_SPEC.key: OUTPAINT_LORA_SPEC,
 }
 
+_CUSTOM_MODELS_FILE = "custom_models.json"
+_REPO_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}/[A-Za-z0-9][A-Za-z0-9._-]{0,120}$")
+_KEY_CLEAN_RE = re.compile(r"[^a-z0-9_]+")
+
 
 def register_engine(cls: type[BaseSkinEngine]) -> None:
     """Register an additional skin engine dynamically for future extensibility."""
     ENGINE_CLASSES[cls.spec.key] = cls
+
+
+def _custom_models_path() -> Path:
+    return data_home() / _CUSTOM_MODELS_FILE
+
+
+def _make_custom_engine_class(spec: ModelSpec) -> type[BaseSkinEngine]:
+    base_cls = Flux2KleinEngine if spec.pipeline_type == "flux2_klein" else RealVisXLEngine
+    return type(f"Custom_{spec.key}_Engine", (base_cls,), {"spec": spec})
+
+
+def _load_custom_entries() -> List[Dict[str, Any]]:
+    p = _custom_models_path()
+    if not p.is_file():
+        return []
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+def _save_custom_entries(entries: List[Dict[str, Any]]) -> None:
+    p = _custom_models_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(entries, indent=2), encoding="utf-8")
+
+
+def load_custom_models() -> None:
+    """Load persisted user-added Hugging Face models into ENGINE_CLASSES."""
+    for item in _load_custom_entries():
+        try:
+            key = str(item["key"])
+            if key in ("flux2_klein", "realvisxl", "flux2_klein_outpaint"):
+                continue
+            ptype = str(item.get("pipeline_type") or "sdxl_img2img")
+            if ptype not in ("flux2_klein", "sdxl_img2img"):
+                ptype = "sdxl_img2img"
+            sp = ModelSpec(
+                key=key,
+                label=str(item.get("label") or key),
+                repo_id=str(item["repo_id"]),
+                role="skin",
+                license=str(item.get("license") or "Custom"),
+                est_gb=float(item.get("est_gb") or 8.0),
+                recommended=False,
+                default=False,
+                supports_expand=(ptype == "flux2_klein"),
+                vram_gb_est=9.5 if ptype == "flux2_klein" else 10.5,
+                mac_16gb_fit="Yes (offload)" if ptype == "flux2_klein" else "Yes (native MPS)",
+                steps=4 if ptype == "flux2_klein" else 20,
+                eta_4090_s="~9-12s",
+                eta_4080_s="~14-18s",
+                eta_m1_pro_s="~45-65s",
+                best_for="User-added Hugging Face model",
+                capabilities=["Skin Realism", "Live Texture"] + (["Generative Expand"] if ptype == "flux2_klein" else []),
+                pipeline_type=ptype,
+                custom=True,
+                description=str(item.get("description") or f"Custom {ptype} model from {item['repo_id']}."),
+            )
+            ENGINE_CLASSES[key] = _make_custom_engine_class(sp)
+        except Exception:
+            continue
+
+
+def register_custom_model(
+    *,
+    repo_id: str,
+    label: str = "",
+    pipeline_type: str = "flux2_klein",
+    est_gb: float = 8.0,
+    license_name: str = "Open Weights",
+    description: str = "",
+) -> Dict[str, Any]:
+    """Validate, register, and persist a custom Hugging Face Diffusers model."""
+    repo_clean = repo_id.strip()
+    if not _REPO_ID_RE.match(repo_clean):
+        raise ValueError("Invalid Hugging Face repo_id. Expected format: owner/model-name")
+    ptype = pipeline_type.strip().lower()
+    if ptype not in ("flux2_klein", "sdxl_img2img"):
+        raise ValueError("pipeline_type must be 'flux2_klein' or 'sdxl_img2img'")
+    base_key = _KEY_CLEAN_RE.sub("_", repo_clean.split("/")[-1].lower()).strip("_")[:32] or "custom_model"
+    key = f"custom_{base_key}"
+    lbl = label.strip() or repo_clean.split("/")[-1]
+    entry = {
+        "key": key,
+        "label": lbl,
+        "repo_id": repo_clean,
+        "pipeline_type": ptype,
+        "est_gb": max(0.2, min(100.0, round(float(est_gb), 1))),
+        "license": license_name.strip() or "Open Weights",
+        "description": description.strip() or f"Custom {ptype} model ({repo_clean}).",
+    }
+    entries = [e for e in _load_custom_entries() if e.get("key") != key]
+    entries.append(entry)
+    _save_custom_entries(entries)
+    load_custom_models()
+    return entry
+
+
+def delete_model_cache(key: str) -> Dict[str, Any]:
+    """Delete cached HF weights for key (strictly inside hf_cache/hub) and unregister if custom."""
+    spec = get_model_spec(key)
+    if spec is None:
+        raise ValueError(f"Unknown model key: {key}")
+    cdir = _repo_cache_dir(spec.repo_id).resolve()
+    hub_root = (configure_hf_env() / "hub").resolve()
+    freed_b = 0
+    if cdir.parent == hub_root and cdir.exists():
+        freed_b = repo_cached_bytes(spec.repo_id)
+        shutil.rmtree(cdir, ignore_errors=True)
+    if spec.custom:
+        ENGINE_CLASSES.pop(key, None)
+        entries = [e for e in _load_custom_entries() if e.get("key") != key]
+        _save_custom_entries(entries)
+    return {"key": key, "freed_gb": round(freed_b / (1024**3), 2), "removed_entry": spec.custom}
 
 
 def get_model_spec(key: str) -> Optional[ModelSpec]:
@@ -381,7 +537,7 @@ def get_model_spec(key: str) -> Optional[ModelSpec]:
 
 
 def list_models_status() -> List[Dict[str, Any]]:
-    """Return all registered models with live installed/cached size status."""
+    """Return all registered models with live installed/cached size status and specs."""
     specs: List[ModelSpec] = [cls.spec for cls in ENGINE_CLASSES.values()] + list(AUX_MODELS.values())
     rows: List[Dict[str, Any]] = []
     for sp in specs:
@@ -404,7 +560,19 @@ def list_models_status() -> List[Dict[str, Any]]:
                 "supports_expand": sp.supports_expand,
                 "vram_gb_est": sp.vram_gb_est,
                 "mac_16gb_fit": sp.mac_16gb_fit,
+                "steps": sp.steps,
+                "identity_cos_est": sp.identity_cos_est,
+                "eta_4090_s": sp.eta_4090_s,
+                "eta_4080_s": sp.eta_4080_s,
+                "eta_m1_pro_s": sp.eta_m1_pro_s,
+                "best_for": sp.best_for,
+                "capabilities": list(sp.capabilities),
+                "pipeline_type": sp.pipeline_type,
+                "custom": sp.custom,
                 "description": sp.description,
             }
         )
     return rows
+
+
+load_custom_models()

@@ -56,6 +56,27 @@ def bisenet_path() -> Path:
     return models_dir() / "face_parsing" / "resnet18.onnx"
 
 
+def disk_stats() -> Dict[str, Any]:
+    """Return free disk space on the model cache volume and BiSeNet status."""
+    import shutil
+
+    hf_home = configure_hf_env()
+    try:
+        usage = shutil.disk_usage(hf_home)
+        free_gb = round(usage.free / (1024**3), 1)
+        total_gb = round(usage.total / (1024**3), 1)
+    except OSError:
+        free_gb = 0.0
+        total_gb = 0.0
+    bp = bisenet_path()
+    return {
+        "cache_dir": str(hf_home),
+        "disk_free_gb": free_gb,
+        "disk_total_gb": total_gb,
+        "bisenet_installed": bp.is_file() and bp.stat().st_size > 40_000_000,
+    }
+
+
 def detect_device_info() -> Dict[str, Any]:
     """Detect CUDA (Windows/Linux), MPS (Apple Silicon macOS), or CPU cleanly."""
     sys_name = platform.system()

@@ -1,12 +1,19 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowRight,
+  CheckCircle2,
   Cpu,
   Download,
   Expand,
   HardDrive,
   ImagePlus,
+  Info,
   Loader2,
+  Pause,
+  Plus,
   Power,
+  RefreshCw,
+  ShieldCheck,
   Sparkles,
   Trash2,
 } from "lucide-react";
@@ -59,6 +66,16 @@ export default function App() {
   const [expRunning, setExpRunning] = useState(false);
   const [expResult, setExpResult] = useState(null);
   const [expHistory, setExpHistory] = useState([]);
+
+  // Models manager state (custom future model drawer + safe cache removal)
+  const [addOpen, setAddOpen] = useState(false);
+  const [newRepo, setNewRepo] = useState("");
+  const [newLabel, setNewLabel] = useState("");
+  const [newArch, setNewArch] = useState("flux2_klein");
+  const [newEstGb, setNewEstGb] = useState("15.0");
+  const [newLicense, setNewLicense] = useState("Apache 2.0");
+  const [confirmDeleteKey, setConfirmDeleteKey] = useState(null);
+  const [statusNotice, setStatusNotice] = useState("");
 
   const skinFileRef = useRef(null);
   const expFileRef = useRef(null);
@@ -264,7 +281,59 @@ export default function App() {
 
   const handleUnload = async () => {
     await apiPost(baseUrl, "/v1/unload");
+    setStatusNotice("VRAM unloaded cleanly.");
     refreshState();
+  };
+
+  const handleRegisterCustomModel = async (e) => {
+    e.preventDefault();
+    setErrorMsg("");
+    setStatusNotice("");
+    try {
+      const res = await apiPost(baseUrl, "/v1/models/register", {
+        repo_id: newRepo.trim(),
+        label: newLabel.trim(),
+        pipeline_type: newArch,
+        est_gb: parseFloat(newEstGb) || 8.0,
+        license: newLicense.trim() || "Open Weights",
+      });
+      setModels(res.models || []);
+      setNewRepo("");
+      setNewLabel("");
+      setAddOpen(false);
+      setStatusNotice(`Added ${res.entry?.label || "model"} to catalog.`);
+    } catch (err) {
+      setErrorMsg(err.message);
+    }
+  };
+
+  const handleDeleteCache = async (modelKey) => {
+    setErrorMsg("");
+    setStatusNotice("");
+    try {
+      const res = await apiPost(baseUrl, "/v1/models/delete-cache", { model_key: modelKey });
+      setModels(res.models || []);
+      setConfirmDeleteKey(null);
+      setStatusNotice(`Cleared cache for ${modelKey} (${res.freed_gb || 0} GB freed).`);
+      refreshState();
+    } catch (err) {
+      setErrorMsg(err.message);
+      setConfirmDeleteKey(null);
+    }
+  };
+
+  const sendSkinResultToExpand = () => {
+    if (!skinResult?.full_uri) return;
+    setExpInput({ name: `skin_${skinResult.job_id}.png`, uri: skinResult.full_uri });
+    setExpResult(null);
+    setTab("expand");
+  };
+
+  const sendExpandResultToSkin = () => {
+    if (!expResult?.full_uri) return;
+    setSkinInput({ name: `expand_${expResult.job_id}.png`, uri: expResult.full_uri });
+    setSkinResult(null);
+    setTab("skin");
   };
 
   const skinPair = useMemo(() => {
@@ -426,7 +495,16 @@ export default function App() {
             </div>
 
             <div>
-              <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-zinc-400">Local Model</div>
+              <div className="mb-1.5 flex items-center justify-between">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">Local Model</span>
+                <button
+                  onClick={() => setTab("models")}
+                  className="flex items-center gap-1 text-[10.5px] font-semibold text-blue-400 hover:text-blue-300 whitespace-nowrap cursor-pointer"
+                >
+                  <Info className="h-3 w-3" />
+                  <span>Specs &amp; Models</span>
+                </button>
+              </div>
               <select
                 value={skinModel}
                 onChange={(e) => setSkinModel(e.target.value)}
@@ -438,6 +516,24 @@ export default function App() {
                   </option>
                 ))}
               </select>
+              {selectedModelSpec && (
+                <div className="mt-2 grid grid-cols-3 gap-1.5 rounded-lg border border-[#232330] bg-[#0c0c12] p-2 text-[10.5px]">
+                  <div className="min-w-0">
+                    <div className="text-zinc-500 whitespace-nowrap">VRAM</div>
+                    <div className="font-bold text-zinc-200 whitespace-nowrap">{selectedModelSpec.vram_gb_est} GB</div>
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-zinc-500 whitespace-nowrap">4090 ETA</div>
+                    <div className="font-bold text-blue-300 whitespace-nowrap">{selectedModelSpec.eta_4090_s || "~9s"}</div>
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-zinc-500 whitespace-nowrap">Identity</div>
+                    <div className="font-bold text-emerald-400 whitespace-nowrap">
+                      {selectedModelSpec.identity_cos_est ? `${selectedModelSpec.identity_cos_est}%` : "High"}
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div>
@@ -581,13 +677,22 @@ export default function App() {
                 ))}
               </div>
               {skinResult && (
-                <button
-                  onClick={() => triggerDownload(skinResult.full_uri, `skin_${skinResult.engine}_${skinResult.job_id}.png`)}
-                  className="flex items-center gap-1.5 rounded-lg border border-emerald-700 bg-emerald-950/70 px-3 py-1 text-xs font-bold text-emerald-200 hover:bg-emerald-900/70 whitespace-nowrap cursor-pointer"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  <span>Save Native PNG</span>
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={sendSkinResultToExpand}
+                    className="flex items-center gap-1.5 rounded-lg border border-blue-700/80 bg-blue-950/60 px-2.5 py-1 text-xs font-bold text-blue-200 hover:bg-blue-900/60 whitespace-nowrap cursor-pointer"
+                  >
+                    <Expand className="h-3.5 w-3.5" />
+                    <span>Send to Expand</span>
+                  </button>
+                  <button
+                    onClick={() => triggerDownload(skinResult.full_uri, `skin_${skinResult.engine}_${skinResult.job_id}.png`)}
+                    className="flex items-center gap-1.5 rounded-lg border border-emerald-700 bg-emerald-950/70 px-3 py-1 text-xs font-bold text-emerald-200 hover:bg-emerald-900/70 whitespace-nowrap cursor-pointer"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Save Native PNG</span>
+                  </button>
+                </div>
               )}
             </div>
 
@@ -789,13 +894,22 @@ export default function App() {
                   : "Local Generative Expand · FLUX.2 klein 4B + Outpaint LoRA"}
               </div>
               {expResult && (
-                <button
-                  onClick={() => triggerDownload(expResult.full_uri, `expand_${expAspect.replace(":", "x")}_${expResult.job_id}.png`)}
-                  className="flex items-center gap-1.5 rounded-lg border border-emerald-700 bg-emerald-950/70 px-3 py-1 text-xs font-bold text-emerald-200 hover:bg-emerald-900/70 cursor-pointer"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  <span>Save Expanded PNG</span>
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={sendExpandResultToSkin}
+                    className="flex items-center gap-1.5 rounded-lg border border-blue-700/80 bg-blue-950/60 px-2.5 py-1 text-xs font-bold text-blue-200 hover:bg-blue-900/60 whitespace-nowrap cursor-pointer"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span>Send to Skin Editor</span>
+                  </button>
+                  <button
+                    onClick={() => triggerDownload(expResult.full_uri, `expand_${expAspect.replace(":", "x")}_${expResult.job_id}.png`)}
+                    className="flex items-center gap-1.5 rounded-lg border border-emerald-700 bg-emerald-950/70 px-3 py-1 text-xs font-bold text-emerald-200 hover:bg-emerald-900/70 whitespace-nowrap cursor-pointer"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Save Expanded PNG</span>
+                  </button>
+                </div>
               )}
             </div>
 
@@ -850,75 +964,446 @@ export default function App() {
       )}
 
       {/* TAB 3: MODELS & GPU */}
-      {tab === "models" && (
-        <main className="mx-auto flex w-full max-w-[1160px] flex-1 flex-col gap-4 p-5">
-          <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#272733] bg-[#111116] p-5">
-            <div>
-              <h2 className="text-base font-bold">On-Demand Local GPU Runtime</h2>
-              <p className="mt-1 text-xs text-zinc-400">
-                Zero models preload at startup. Weights load only when you generate and auto-unload after{" "}
-                {health?.idle_unload_s || 300}s idle.
-              </p>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                onClick={refreshState}
-                className="rounded-lg border border-[#3b3b4c] bg-[#17171e] px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:bg-[#1e1e28] cursor-pointer"
-              >
-                Refresh
-              </button>
-              <button
-                onClick={handleUnload}
-                disabled={!health?.loaded_engine}
-                className="flex items-center gap-1.5 rounded-lg border border-amber-700 bg-amber-950/70 px-3 py-1.5 text-xs font-bold text-amber-200 disabled:opacity-40 cursor-pointer"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                <span>Unload VRAM Now</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            {models.map((m) => (
-              <div key={m.key} className="flex flex-col justify-between gap-3 rounded-2xl border border-[#272733] bg-[#111116] p-4">
-                <div>
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="text-sm font-bold text-zinc-100">{m.label}</div>
-                      <div className="font-mono text-[11px] text-zinc-500">{m.repo_id}</div>
-                    </div>
-                    <span
-                      className={`rounded-full border px-2.5 py-0.5 text-[10.5px] font-bold whitespace-nowrap ${
-                        m.installed
-                          ? "border-emerald-700 bg-emerald-950 text-emerald-300"
-                          : "border-zinc-700 bg-zinc-900 text-zinc-400"
-                      }`}
-                    >
-                      {m.installed ? "Installed" : "Not Downloaded"}
+      {tab === "models" && (() => {
+        const storage = health?.storage || {};
+        const totalCachedGb = models.reduce((acc, m) => acc + (Number(m.cached_gb) || 0), 0);
+        const vramPct = gpu.vram_total_mib ? Math.min(100, Math.round(((gpu.vram_used_mib || 0) / gpu.vram_total_mib) * 100)) : 0;
+        return (
+          <main className="mx-auto flex w-full max-w-[1260px] flex-1 flex-col gap-4 p-5">
+            {/* Top Hardware & Runtime Telemetry */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="flex flex-col justify-between rounded-2xl border border-[#272733] bg-[#111116] p-4">
+                <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                  <span className="whitespace-nowrap">GPU &amp; Backend</span>
+                  <span className="rounded-full border border-emerald-800/80 bg-emerald-950/60 px-2 py-0.5 text-[10px] font-bold text-emerald-300 whitespace-nowrap">
+                    {(gpu.backend || "cpu").toUpperCase()}
+                  </span>
+                </div>
+                <div className="mt-2 truncate text-sm font-bold text-zinc-100" title={gpu.name || "CPU"}>
+                  {gpuShort}
+                </div>
+                <div className="mt-2">
+                  <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                    <span className="whitespace-nowrap">VRAM Active</span>
+                    <span className="font-mono font-semibold text-zinc-200 whitespace-nowrap">
+                      {gpu.vram_used_mib || 0} / {gpu.vram_total_mib || 0} MiB
                     </span>
                   </div>
-                  <p className="mt-2 text-xs text-zinc-400">{m.description}</p>
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#272733] pt-3 text-xs">
-                  <div className="text-zinc-400">
-                    {m.license} · {m.est_gb} GB · Mac 16 GB: <b className="text-zinc-200">{m.mac_16gb_fit}</b>
+                  <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-zinc-900">
+                    <div className="h-full bg-blue-500 transition-all" style={{ width: `${vramPct}%` }} />
                   </div>
-                  {!m.installed && (
-                    <button
-                      onClick={() => triggerModelDownload(m.key)}
-                      disabled={isDownloading}
-                      className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-blue-500 disabled:opacity-45 cursor-pointer"
-                    >
-                      <Download className="h-3.5 w-3.5" />
-                      <span>Download ({m.est_gb} GB)</span>
-                    </button>
-                  )}
                 </div>
               </div>
-            ))}
-          </div>
-        </main>
-      )}
+
+              <div className="flex flex-col justify-between rounded-2xl border border-[#272733] bg-[#111116] p-4">
+                <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                  <span className="whitespace-nowrap">Loaded Model</span>
+                  <span className="text-[10.5px] font-semibold text-zinc-500 whitespace-nowrap">
+                    Auto-unload {health?.idle_unload_s || 300}s
+                  </span>
+                </div>
+                <div className="mt-2 truncate text-sm font-bold text-zinc-100">
+                  {health?.loaded_engine ? health.loaded_engine : "Idle · 0 MiB loaded"}
+                </div>
+                <div className="mt-2 flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-zinc-400 whitespace-nowrap">
+                    {health?.idle_remaining_s != null ? `Unloads in ${health.idle_remaining_s}s` : "On-demand only"}
+                  </span>
+                  <button
+                    onClick={handleUnload}
+                    disabled={!health?.loaded_engine}
+                    className="flex items-center gap-1 rounded-md border border-amber-700/80 bg-amber-950/60 px-2.5 py-1 text-[11px] font-bold text-amber-200 hover:bg-amber-900/60 disabled:opacity-40 whitespace-nowrap cursor-pointer"
+                  >
+                    <Power className="h-3 w-3" />
+                    <span>Unload</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-col justify-between rounded-2xl border border-[#272733] bg-[#111116] p-4">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 whitespace-nowrap">
+                  Local Weight Cache
+                </div>
+                <div className="mt-2 text-sm font-bold text-zinc-100 whitespace-nowrap">
+                  {totalCachedGb.toFixed(2)} GB cached · {storage.disk_free_gb ?? "?"} GB free
+                </div>
+                <div
+                  className="mt-2 truncate font-mono text-[10.5px] text-zinc-500"
+                  title={storage.cache_dir || "Local Hugging Face cache"}
+                >
+                  {storage.cache_dir || "Local cache"}
+                </div>
+              </div>
+
+              <div className="flex flex-col justify-between rounded-2xl border border-[#272733] bg-[#111116] p-4">
+                <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                  <span className="whitespace-nowrap">Face Parser</span>
+                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+                </div>
+                <div className="mt-2 text-sm font-bold text-zinc-100 whitespace-nowrap">
+                  BiSeNet 19-Class ONNX
+                </div>
+                <div className="mt-2 flex items-center justify-between text-[11px]">
+                  <span className={storage.bisenet_installed ? "font-semibold text-emerald-400" : "text-zinc-400"}>
+                    {storage.bisenet_installed ? "Verified · 53 MB" : "Auto-fetches on first run"}
+                  </span>
+                  <span className="text-zinc-500 whitespace-nowrap">SHA-256</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Catalog Toolbar */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#272733] bg-[#111116] px-5 py-3.5">
+              <div>
+                <h2 className="text-sm font-bold text-zinc-100">Model Catalog &amp; Benchmarks</h2>
+                <p className="mt-0.5 text-xs text-zinc-400">
+                  Inspect VRAM, speed ETAs, and license stats before downloading. Add future Hugging Face models anytime.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  onClick={refreshState}
+                  className="flex items-center gap-1.5 rounded-lg border border-[#3b3b4c] bg-[#17171e] px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:bg-[#1e1e28] whitespace-nowrap cursor-pointer"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  <span>Refresh</span>
+                </button>
+                <button
+                  onClick={() => setAddOpen((v) => !v)}
+                  className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-blue-500 whitespace-nowrap cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Add Future Model</span>
+                </button>
+              </div>
+            </div>
+
+            {statusNotice && (
+              <div className="flex items-center justify-between rounded-xl border border-emerald-800/70 bg-emerald-950/40 px-4 py-2 text-xs text-emerald-200">
+                <span>{statusNotice}</span>
+                <button onClick={() => setStatusNotice("")} className="font-bold text-emerald-300 hover:text-white cursor-pointer">
+                  Dismiss
+                </button>
+              </div>
+            )}
+
+            {/* Collapsible Add Future Model Form */}
+            {addOpen && (
+              <form
+                onSubmit={handleRegisterCustomModel}
+                className="rounded-2xl border border-blue-800/60 bg-[#0f1320] p-4"
+              >
+                <div className="mb-3 flex items-center justify-between">
+                  <div>
+                    <div className="text-xs font-bold uppercase tracking-wider text-blue-300">
+                      Register Custom Hugging Face Diffusers Model
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-zinc-400">
+                      Saved locally in custom_models.json. Appears in the Skin Editor picker and downloads on demand with resume.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setAddOpen(false)}
+                    className="text-xs font-semibold text-zinc-400 hover:text-white cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                  <label className="flex flex-col gap-1 text-[11px] text-zinc-400 lg:col-span-2">
+                    <span>Hugging Face Repo ID</span>
+                    <input
+                      required
+                      value={newRepo}
+                      onChange={(e) => setNewRepo(e.target.value)}
+                      placeholder="owner/model-name"
+                      className="rounded-lg border border-[#2f3548] bg-[#0b0d15] px-2.5 py-1.5 font-mono text-xs text-zinc-100"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1 text-[11px] text-zinc-400">
+                    <span>Display Name</span>
+                    <input
+                      value={newLabel}
+                      onChange={(e) => setNewLabel(e.target.value)}
+                      placeholder="My Fine-Tune"
+                      className="rounded-lg border border-[#2f3548] bg-[#0b0d15] px-2.5 py-1.5 text-xs text-zinc-100"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1 text-[11px] text-zinc-400">
+                    <span>Pipeline Type</span>
+                    <select
+                      value={newArch}
+                      onChange={(e) => setNewArch(e.target.value)}
+                      className="rounded-lg border border-[#2f3548] bg-[#0b0d15] px-2.5 py-1.5 text-xs text-zinc-100"
+                    >
+                      <option value="flux2_klein">FLUX.2 Klein (4-step)</option>
+                      <option value="sdxl_img2img">SDXL Img2Img (20-step)</option>
+                    </select>
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="flex flex-col gap-1 text-[11px] text-zinc-400">
+                      <span>Est. GB</span>
+                      <input
+                        type="number"
+                        step="0.1"
+                        min="0.2"
+                        max="100"
+                        value={newEstGb}
+                        onChange={(e) => setNewEstGb(e.target.value)}
+                        className="rounded-lg border border-[#2f3548] bg-[#0b0d15] px-2 py-1.5 text-xs text-zinc-100"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1 text-[11px] text-zinc-400">
+                      <span>License</span>
+                      <input
+                        value={newLicense}
+                        onChange={(e) => setNewLicense(e.target.value)}
+                        className="rounded-lg border border-[#2f3548] bg-[#0b0d15] px-2 py-1.5 text-xs text-zinc-100"
+                      />
+                    </label>
+                  </div>
+                </div>
+                <div className="mt-3 flex justify-end">
+                  <button
+                    type="submit"
+                    className="rounded-lg bg-blue-600 px-4 py-1.5 text-xs font-bold text-white hover:bg-blue-500 whitespace-nowrap cursor-pointer"
+                  >
+                    Add to Local Catalog
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {/* Model Cards */}
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              {models.map((m) => {
+                const activeDl = isDownloading && download.model_key === m.key;
+                const partialCached = !m.installed && (Number(m.cached_gb) || 0) > 0.05;
+                return (
+                  <div
+                    key={m.key}
+                    className={`flex flex-col justify-between gap-3.5 rounded-2xl border bg-[#111116] p-4 ${
+                      m.recommended ? "border-blue-700/60" : "border-[#272733]"
+                    }`}
+                  >
+                    <div className="flex flex-col gap-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-bold text-zinc-100 whitespace-nowrap">{m.label}</span>
+                            {m.recommended && (
+                              <span className="rounded-full border border-blue-600/70 bg-blue-950/70 px-2 py-0.5 text-[10px] font-bold text-blue-300 whitespace-nowrap">
+                                Recommended
+                              </span>
+                            )}
+                            {m.custom && (
+                              <span className="rounded-full border border-purple-700/70 bg-purple-950/60 px-2 py-0.5 text-[10px] font-bold text-purple-300 whitespace-nowrap">
+                                Custom
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-0.5 truncate font-mono text-[11px] text-zinc-500" title={m.repo_id}>
+                            {m.repo_id}
+                          </div>
+                        </div>
+                        <span
+                          className={`flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10.5px] font-bold whitespace-nowrap ${
+                            activeDl
+                              ? "border-blue-600 bg-blue-950/80 text-blue-200"
+                              : m.installed
+                                ? "border-emerald-700 bg-emerald-950 text-emerald-300"
+                                : partialCached
+                                  ? "border-amber-700 bg-amber-950/70 text-amber-200"
+                                  : "border-zinc-700 bg-zinc-900 text-zinc-400"
+                          }`}
+                        >
+                          {m.installed && <CheckCircle2 className="h-3 w-3" />}
+                          {activeDl
+                            ? `${(download.pct || 0).toFixed(0)}%`
+                            : m.installed
+                              ? "Installed"
+                              : partialCached
+                                ? `Partial (${m.cached_gb} GB)`
+                                : "On Demand"}
+                        </span>
+                      </div>
+
+                      <p className="text-xs leading-relaxed text-zinc-400">{m.description}</p>
+
+                      {Array.isArray(m.capabilities) && m.capabilities.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {m.capabilities.map((cap) => (
+                            <span
+                              key={cap}
+                              className="rounded-md border border-[#2a2a38] bg-[#17171f] px-2 py-0.5 text-[10.5px] font-semibold text-zinc-300 whitespace-nowrap"
+                            >
+                              {cap}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      {/* Structured Label->Value Benchmark Grid */}
+                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                        <div className="rounded-lg border border-[#232330] bg-[#0c0c12] px-2.5 py-2">
+                          <div className="text-[10px] font-semibold uppercase tracking-wide text-zinc-500 whitespace-nowrap">
+                            Disk Footprint
+                          </div>
+                          <div className="mt-0.5 text-xs font-bold text-zinc-100 whitespace-nowrap">
+                            {m.installed ? `${m.cached_gb || m.est_gb} GB` : `${m.est_gb} GB`}
+                          </div>
+                        </div>
+                        <div className="rounded-lg border border-[#232330] bg-[#0c0c12] px-2.5 py-2">
+                          <div className="text-[10px] font-semibold uppercase tracking-wide text-zinc-500 whitespace-nowrap">
+                            Peak VRAM
+                          </div>
+                          <div className="mt-0.5 text-xs font-bold text-zinc-100 whitespace-nowrap">
+                            {m.vram_gb_est} GB
+                          </div>
+                        </div>
+                        <div className="rounded-lg border border-[#232330] bg-[#0c0c12] px-2.5 py-2">
+                          <div className="text-[10px] font-semibold uppercase tracking-wide text-zinc-500 whitespace-nowrap">
+                            Identity / Steps
+                          </div>
+                          <div className="mt-0.5 text-xs font-bold text-emerald-400 whitespace-nowrap">
+                            {m.identity_cos_est ? `${m.identity_cos_est}% · ` : ""}
+                            {m.steps || 4} steps
+                          </div>
+                        </div>
+                        <div className="rounded-lg border border-[#232330] bg-[#0c0c12] px-2.5 py-2">
+                          <div className="text-[10px] font-semibold uppercase tracking-wide text-zinc-500 whitespace-nowrap">
+                            RTX 4090 / 4080
+                          </div>
+                          <div className="mt-0.5 text-xs font-bold text-blue-300 whitespace-nowrap">
+                            {m.eta_4090_s || "~9s"} / {m.eta_4080_s || "~13s"}
+                          </div>
+                        </div>
+                        <div className="rounded-lg border border-[#232330] bg-[#0c0c12] px-2.5 py-2">
+                          <div className="text-[10px] font-semibold uppercase tracking-wide text-zinc-500 whitespace-nowrap">
+                            Mac M1 Pro 16 GB
+                          </div>
+                          <div className="mt-0.5 text-xs font-bold text-zinc-200 whitespace-nowrap">
+                            {m.eta_m1_pro_s || "~45s"}
+                          </div>
+                        </div>
+                        <div className="rounded-lg border border-[#232330] bg-[#0c0c12] px-2.5 py-2">
+                          <div className="text-[10px] font-semibold uppercase tracking-wide text-zinc-500 whitespace-nowrap">
+                            License
+                          </div>
+                          <div className="mt-0.5 truncate text-xs font-bold text-zinc-200" title={m.license}>
+                            {m.license}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Inline Per-Card Live Download Progress Bar */}
+                      {activeDl && (
+                        <div className="rounded-xl border border-blue-800/70 bg-blue-950/30 p-3">
+                          <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-blue-200">
+                            <span className="whitespace-nowrap">
+                              {(download.pct || 0).toFixed(1)}% · {download.downloaded_mb}/{download.total_mb} MB
+                            </span>
+                            <span className="whitespace-nowrap">
+                              {download.speed_mbps} MB/s {fmtEta(download.eta_s)}
+                            </span>
+                          </div>
+                          <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-zinc-900">
+                            <div
+                              className="h-full bg-gradient-to-r from-blue-500 to-emerald-400 transition-all"
+                              style={{ width: `${Math.min(100, download.pct || 0)}%` }}
+                            />
+                          </div>
+                          <div className="mt-1.5 flex items-center justify-between gap-2 text-[10.5px] text-zinc-400">
+                            <span className="truncate font-mono" title={download.current_file || ""}>
+                              File {download.done_files || 0}/{download.total_files || "?"}: {download.current_file || "Starting..."}
+                            </span>
+                            <button
+                              onClick={() => apiPost(baseUrl, "/v1/models/download/cancel")}
+                              className="flex items-center gap-1 rounded border border-blue-700 bg-blue-900/60 px-2 py-0.5 font-semibold text-blue-100 hover:bg-blue-800 whitespace-nowrap cursor-pointer"
+                            >
+                              <Pause className="h-3 w-3" />
+                              <span>Pause</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Card Action Row */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#232330] pt-3 text-xs">
+                      <span className="text-[11px] text-zinc-400 whitespace-nowrap">
+                        Mac 16 GB: <b className="text-zinc-200">{m.mac_16gb_fit}</b>
+                      </span>
+                      <div className="flex items-center gap-2">
+                        {m.installed && m.role === "skin" && (
+                          <button
+                            onClick={() => {
+                              setSkinModel(m.key);
+                              setTab("skin");
+                            }}
+                            className="flex items-center gap-1 rounded-lg border border-blue-700/80 bg-blue-950/60 px-3 py-1.5 text-xs font-bold text-blue-200 hover:bg-blue-900/60 whitespace-nowrap cursor-pointer"
+                          >
+                            <span>Use in Studio</span>
+                            <ArrowRight className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                        {m.installed && m.role === "expand_lora" && (
+                          <button
+                            onClick={() => setTab("expand")}
+                            className="flex items-center gap-1 rounded-lg border border-blue-700/80 bg-blue-950/60 px-3 py-1.5 text-xs font-bold text-blue-200 hover:bg-blue-900/60 whitespace-nowrap cursor-pointer"
+                          >
+                            <span>Open Expand</span>
+                            <ArrowRight className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                        {!m.installed && !activeDl && (
+                          <button
+                            onClick={() => triggerModelDownload(m.key)}
+                            disabled={isDownloading}
+                            className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-blue-500 disabled:opacity-45 whitespace-nowrap cursor-pointer"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                            <span>{partialCached ? "Resume Download" : `Download (${m.est_gb} GB)`}</span>
+                          </button>
+                        )}
+                        {(m.installed || partialCached || m.custom) && !activeDl && (
+                          confirmDeleteKey === m.key ? (
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                onClick={() => handleDeleteCache(m.key)}
+                                className="rounded-lg border border-red-700 bg-red-950/80 px-2.5 py-1.5 text-[11px] font-bold text-red-200 hover:bg-red-900/80 whitespace-nowrap cursor-pointer"
+                              >
+                                Confirm Remove
+                              </button>
+                              <button
+                                onClick={() => setConfirmDeleteKey(null)}
+                                className="rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-[11px] font-semibold text-zinc-300 whitespace-nowrap cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              onClick={() => setConfirmDeleteKey(m.key)}
+                              disabled={isDownloading}
+                              title="Remove cached weights to free disk space"
+                              className="flex items-center gap-1 rounded-lg border border-[#323242] bg-[#17171f] px-2.5 py-1.5 text-[11px] font-semibold text-zinc-400 hover:border-red-800 hover:text-red-300 disabled:opacity-40 whitespace-nowrap cursor-pointer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              <span>Remove</span>
+                            </button>
+                          )
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </main>
+        );
+      })()}
     </div>
   );
 }

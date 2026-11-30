@@ -72,7 +72,11 @@ def test_fastapi_health_models_and_pna_cors():
 
     m = client.get("/v1/models")
     assert m.status_code == 200
-    assert any(row["key"] == "flux2_klein" and row["default"] for row in m.json()["models"])
+    rows = m.json()["models"]
+    klein = next(row for row in rows if row["key"] == "flux2_klein")
+    assert klein["default"] is True
+    assert klein["eta_4090_s"] and klein["eta_m1_pro_s"] and klein["steps"] == 4
+    assert "storage" in body and "disk_free_gb" in body["storage"]
 
     opt = client.options(
         "/v1/health",
@@ -83,3 +87,30 @@ def test_fastapi_health_models_and_pna_cors():
     )
     assert opt.status_code == 204
     assert opt.headers.get("access-control-allow-private-network") == "true"
+
+
+def test_custom_model_register_and_remove(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCAL_SKIN_HOME", str(tmp_path))
+    client = TestClient(app)
+
+    bad = client.post("/v1/models/register", json={"repo_id": "../bad-path"})
+    assert bad.status_code == 400
+
+    ok = client.post(
+        "/v1/models/register",
+        json={
+            "repo_id": "example-org/skin-tune-v2",
+            "label": "Skin Tune v2",
+            "pipeline_type": "flux2_klein",
+            "est_gb": 12.5,
+            "license": "Apache 2.0",
+        },
+    )
+    assert ok.status_code == 200
+    reg_key = ok.json()["entry"]["key"]
+    assert any(row["key"] == reg_key and row["custom"] is True for row in ok.json()["models"])
+
+    rem = client.post("/v1/models/delete-cache", json={"model_key": reg_key})
+    assert rem.status_code == 200
+    assert rem.json()["removed_entry"] is True
+    assert not any(row["key"] == reg_key for row in rem.json()["models"])

@@ -26,7 +26,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from engine.settings import configure_hf_env, detect_device_info
+from engine.settings import configure_hf_env, detect_device_info, disk_stats
 
 configure_hf_env()
 
@@ -49,9 +49,11 @@ from engine.registry import (
     ENGINE_CLASSES,
     EXPAND_PROMPT_DEFAULT,
     BaseSkinEngine,
+    delete_model_cache,
     get_model_spec,
     is_repo_installed,
     list_models_status,
+    register_custom_model,
 )
 from engine.skin_pipeline import (
     BISENET_CLASSES,
@@ -230,6 +232,19 @@ class DownloadReq(BaseModel):
     include_expand_lora: bool = True
 
 
+class RegisterModelReq(BaseModel):
+    repo_id: str
+    label: str = ""
+    pipeline_type: str = "flux2_klein"
+    est_gb: float = 8.0
+    license: str = "Open Weights"
+    description: str = ""
+
+
+class DeleteCacheReq(BaseModel):
+    model_key: str
+
+
 class SkinEnhanceReq(BaseModel):
     image_b64: str
     engine: str = "flux2_klein"
@@ -268,13 +283,18 @@ class ExpandReq(BaseModel):
 
 @app.get("/v1/health")
 def health() -> Dict[str, Any]:
+    idle_rem = None
+    if RUNTIME.loaded_engine is not None and RUNTIME.last_used_ts > 0 and not RUNTIME.busy:
+        idle_rem = max(0, int(round(RUNTIME.idle_unload_s - (time.monotonic() - RUNTIME.last_used_ts))))
     return {
         "status": "ok",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "busy": RUNTIME.busy,
         "loaded_engine": RUNTIME.loaded_key,
         "idle_unload_s": RUNTIME.idle_unload_s,
+        "idle_remaining_s": idle_rem,
         "gpu": detect_device_info(),
+        "storage": disk_stats(),
         "download": RUNTIME.downloader.status(),
         "classes": BISENET_CLASSES,
         "expand_aspects": list(ASPECT_RATIOS.keys()),
@@ -296,6 +316,38 @@ def start_download(req: DownloadReq) -> Dict[str, Any]:
         return RUNTIME.downloader.start(req.model_key, include_expand_lora=req.include_expand_lora)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/v1/models/register")
+def register_model(req: RegisterModelReq) -> Dict[str, Any]:
+    try:
+        entry = register_custom_model(
+            repo_id=req.repo_id,
+            label=req.label,
+            pipeline_type=req.pipeline_type,
+            est_gb=req.est_gb,
+            license_name=req.license,
+            description=req.description,
+        )
+        return {"status": "registered", "entry": entry, "models": list_models_status()}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/v1/models/delete-cache")
+def remove_model_cache(req: DeleteCacheReq) -> Dict[str, Any]:
+    if RUNTIME.busy:
+        raise HTTPException(status_code=409, detail="Cannot delete cache while a GPU job is running.")
+    if RUNTIME.downloader.status().get("state") == "downloading":
+        raise HTTPException(status_code=409, detail="Pause or finish the active download first.")
+    with RUNTIME.lock:
+        if RUNTIME.loaded_key == req.model_key:
+            RUNTIME.unload_locked()
+        try:
+            res = delete_model_cache(req.model_key)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {**res, "models": list_models_status(), "storage": disk_stats()}
 
 
 @app.get("/v1/models/download/status")
