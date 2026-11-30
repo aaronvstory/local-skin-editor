@@ -286,18 +286,35 @@ def health() -> Dict[str, Any]:
     idle_rem = None
     if RUNTIME.loaded_engine is not None and RUNTIME.last_used_ts > 0 and not RUNTIME.busy:
         idle_rem = max(0, int(round(RUNTIME.idle_unload_s - (time.monotonic() - RUNTIME.last_used_ts))))
+    demo_path = ROOT_DIR / "enhancor-samples" / "source.jpg"
     return {
         "status": "ok",
-        "version": "1.1.0",
+        "version": "1.2.0",
         "busy": RUNTIME.busy,
         "loaded_engine": RUNTIME.loaded_key,
         "idle_unload_s": RUNTIME.idle_unload_s,
         "idle_remaining_s": idle_rem,
         "gpu": detect_device_info(),
         "storage": disk_stats(),
+        "demo_available": demo_path.is_file(),
         "download": RUNTIME.downloader.status(),
         "classes": BISENET_CLASSES,
         "expand_aspects": list(ASPECT_RATIOS.keys()),
+    }
+
+
+@app.get("/v1/demo-portrait")
+def demo_portrait() -> Dict[str, Any]:
+    demo_path = ROOT_DIR / "enhancor-samples" / "source.jpg"
+    if not demo_path.is_file():
+        raise HTTPException(status_code=404, detail="No local demo portrait available.")
+    import base64
+
+    b64 = base64.b64encode(demo_path.read_bytes()).decode("ascii")
+    return {
+        "available": True,
+        "name": "demo_portrait.jpg",
+        "uri": f"data:image/jpeg;base64,{b64}",
     }
 
 

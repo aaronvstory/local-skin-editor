@@ -61,17 +61,18 @@ open -a "Local Skin Editor"
 - Open the `Models & GPU` tab to inspect hardware telemetry, model specs, and download progress.
 - You can also run `./launch_studio.command` directly at any time.
 
-## Step 5: Sync and launch `selfie-gen-ultimate` (`v5.16`)
+## Step 5: Sync and launch `selfie-gen-ultimate` (`v5.17`)
 ```bash
 cd ~/claude/selfie-gen-ultimate
 git fetch origin
 git pull --ff-only origin main
 ```
 
-- `selfie-gen-ultimate` `v5.16` connects to `~/claude/local-skin-editor/.venv-macos/bin/python` automatically on demand.
+- `selfie-gen-ultimate` `v5.17` connects to `~/claude/local-skin-editor/.venv-macos/bin/python` automatically on demand.
 - If `local-skin-editor` lives in a custom path, export `LOCAL_SKIN_EDITOR_DIR=/path/to/local-skin-editor` or set `local_skin_editor_dir` in `kling_config.json`.
 - Verify the integration:
   - AI Studio shows `SKIN EDITOR (LOCAL · $0)`.
   - Expand pickers (Step 1, Step 3, AI Studio, Batch) show `Local FLUX.2 Klein Expand (free, GPU)`.
   - Batch mode includes optional `selfie_skin_local` (OFF by default).
+  - DeAI strength dropdown includes `DeAI-Denoise` (`atadenoise + bm3d`), and `scripts/denoise_atadn_bm3d.command` runs standalone on macOS (requires `brew install ffmpeg`).
 - Launch the `selfie-gen-ultimate` GUI with its macOS launcher.

@@ -243,7 +243,21 @@ class Flux2KleinEngine(BaseSkinEngine):
         self._set_outpaint_mode(False)
         w, h = crop_pil.size
         steps = 4
-        prompt = SKIN_PROMPTS.get(mode, SKIN_PROMPTS["standard"])
+        intensity_phrase = (
+            "subtle, light"
+            if realism <= 0.6
+            else ("balanced, natural" if realism <= 1.8 else "strong, highly detailed")
+        )
+        mode_phrase = (
+            "pronounced pores and realistic micro-texture"
+            if mode == "heavy"
+            else "subtle pores keeping identity identical"
+        )
+        base_prompt = SKIN_PROMPTS.get(mode, SKIN_PROMPTS["standard"])
+        prompt = (
+            f"Keep the exact same person, pose, lighting, and framing. "
+            f"Apply {intensity_phrase} real skin texture with {mode_phrase}: {base_prompt}."
+        )
 
         def _cb(_pipe, step_idx, _t, kwargs):
             if step_cb:
@@ -251,7 +265,7 @@ class Flux2KleinEngine(BaseSkinEngine):
             return kwargs
 
         out = self.pipe(
-            image=crop_pil,
+            image=[crop_pil],
             prompt=prompt,
             width=w,
             height=h,

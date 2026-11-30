@@ -8,6 +8,7 @@ import {
   Expand,
   HardDrive,
   ImagePlus,
+  Keyboard,
   Loader2,
   Pause,
   Plus,
@@ -108,6 +109,7 @@ export default function App() {
   const [newEstGb, setNewEstGb] = useState("15.0");
   const [newLicense, setNewLicense] = useState("Apache 2.0");
   const [confirmDeleteKey, setConfirmDeleteKey] = useState(null);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
   const skinFileRef = useRef(null);
   const expFileRef = useRef(null);
@@ -195,6 +197,38 @@ export default function App() {
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
   }, [tab]);
+
+  // Ctrl+Enter / Cmd+Enter runs the active workspace pass
+  useEffect(() => {
+    const onKey = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+        e.preventDefault();
+        if (tab === "skin") runSkinGenerate();
+        else if (tab === "expand") runExpandGenerate();
+      } else if (e.key === "Escape" && shortcutsOpen) {
+        setShortcutsOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  const loadDemoPortrait = async (targetTab) => {
+    setErrorMsg("");
+    try {
+      const res = await apiGet(baseUrl, "/v1/demo-portrait");
+      const payload = { name: res.name || "demo_portrait.jpg", uri: res.uri };
+      if (targetTab === "expand") {
+        setExpInput(payload);
+        setExpResult(null);
+      } else {
+        setSkinInput(payload);
+        setSkinResult(null);
+      }
+    } catch (e) {
+      setErrorMsg(e.message);
+    }
+  };
 
   const readFileInto = (file, setter) => {
     if (!file) return;
@@ -527,6 +561,41 @@ export default function App() {
               <span>Export PNG</span>
             </button>
           )}
+
+          <div className="relative">
+            <button
+              onClick={() => setShortcutsOpen((v) => !v)}
+              className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.08] bg-[#171715] text-[#8e897f] hover:border-white/[0.16] hover:text-[#f5f1e8] cursor-pointer transition-[border-color,color] duration-150"
+              title="Keyboard shortcuts"
+              aria-label="Keyboard shortcuts"
+            >
+              <Keyboard className="h-3.5 w-3.5" />
+            </button>
+            {shortcutsOpen && (
+              <div className="absolute right-0 top-9 z-40 w-60 rounded-xl border border-white/[0.12] bg-[#141413] p-3 shadow-[0_18px_48px_rgba(0,0,0,0.75)]">
+                <div className="mb-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#dfa958]">
+                  Studio Shortcuts
+                </div>
+                <div className="flex flex-col gap-1.5 text-[11.5px]">
+                  {[
+                    ["Paste portrait", "Ctrl + V"],
+                    ["Run active pass", "Ctrl + Enter"],
+                    ["Peek original", "Hold Space"],
+                    ["Toggle Diff map", "D"],
+                    ["Nudge split", "← / →"],
+                    ["Center split 50%", "Double-click"],
+                  ].map(([act, key]) => (
+                    <div key={act} className="flex items-center justify-between gap-2 text-[#c8c3b8]">
+                      <span>{act}</span>
+                      <kbd className="rounded border border-white/[0.1] bg-[#0a0a09] px-1.5 py-0.5 font-mono-num text-[10px] text-[#f5f1e8] whitespace-nowrap">
+                        {key}
+                      </kbd>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </header>
 
@@ -685,7 +754,7 @@ export default function App() {
                   <p className="mt-3 text-[13px] leading-relaxed text-[#9e998e]">
                     Drop a portrait onto the darkroom stage or paste from clipboard. Eyes, lips, hair, and full native resolution stay locked.
                   </p>
-                  <div className="mt-6 flex items-center gap-3">
+                  <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
                     <button
                       onClick={() => skinFileRef.current?.click()}
                       className="flex items-center gap-2 rounded-lg bg-[#f5f1e8] px-4 py-2 text-[12.5px] font-semibold text-[#0d0d0c] hover:bg-white enabled:active:scale-[0.96] whitespace-nowrap cursor-pointer transition-[background-color,transform] duration-150"
@@ -693,9 +762,15 @@ export default function App() {
                       <Upload className="h-3.5 w-3.5" />
                       <span>Open Portrait</span>
                     </button>
-                    <span className="font-mono-num text-[11px] text-[#7a756c] whitespace-nowrap">
-                      or press Ctrl+V
-                    </span>
+                    {health?.demo_available && (
+                      <button
+                        onClick={() => loadDemoPortrait("skin")}
+                        className="flex items-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#171715] px-3.5 py-2 text-[12.5px] font-medium text-[#e6e1d7] hover:border-[#dfa958]/50 hover:text-[#dfa958] enabled:active:scale-[0.96] whitespace-nowrap cursor-pointer transition-[border-color,color,transform] duration-150"
+                      >
+                        <Sparkles className="h-3.5 w-3.5 text-[#dfa958]" />
+                        <span>Try Demo Portrait</span>
+                      </button>
+                    )}
                   </div>
                   <div className="mt-8 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 border-t border-white/[0.08] pt-4 text-[11px] text-[#7a756c]">
                     <span className="whitespace-nowrap">FLUX.2 klein 4B</span>
@@ -1083,7 +1158,7 @@ export default function App() {
                   <p className="mt-3 text-[13px] leading-relaxed text-[#9e998e]">
                     Reuses FLUX.2 klein 4B plus a 72.5 MB Apache 2.0 Outpaint LoRA. Original center pixels stay untouched with Lab seam matching.
                   </p>
-                  <div className="mt-6 flex items-center gap-3">
+                  <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
                     <button
                       onClick={() => expFileRef.current?.click()}
                       className="flex items-center gap-2 rounded-lg bg-[#f5f1e8] px-4 py-2 text-[12.5px] font-semibold text-[#0d0d0c] hover:bg-white enabled:active:scale-[0.96] whitespace-nowrap cursor-pointer transition-[background-color,transform] duration-150"
@@ -1091,9 +1166,15 @@ export default function App() {
                       <Upload className="h-3.5 w-3.5" />
                       <span>Open Image</span>
                     </button>
-                    <span className="font-mono-num text-[11px] text-[#7a756c] whitespace-nowrap">
-                      or press Ctrl+V
-                    </span>
+                    {health?.demo_available && (
+                      <button
+                        onClick={() => loadDemoPortrait("expand")}
+                        className="flex items-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#171715] px-3.5 py-2 text-[12.5px] font-medium text-[#e6e1d7] hover:border-[#dfa958]/50 hover:text-[#dfa958] enabled:active:scale-[0.96] whitespace-nowrap cursor-pointer transition-[border-color,color,transform] duration-150"
+                      >
+                        <Expand className="h-3.5 w-3.5 text-[#dfa958]" />
+                        <span>Try Demo Portrait</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>

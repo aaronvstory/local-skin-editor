@@ -130,8 +130,35 @@ export default function CompareCanvas({
     <div className="flex h-full w-full flex-col min-h-0">
       {/* Main Full-Bleed Darkroom Stage */}
       <div className="relative flex flex-1 min-h-0 items-center justify-center p-5">
+        {mode === "side" && !overlayHintSrc ? (
+          <div className="grid h-full w-full max-w-[1120px] grid-cols-2 gap-3">
+            <div className="relative h-full w-full overflow-hidden rounded-lg bg-[#080807] outline outline-1 -outline-offset-1 outline-white/10 shadow-[0_24px_70px_rgba(0,0,0,0.65)]">
+              <img
+                ref={leftImgRef}
+                src={leftSrc}
+                alt="Before"
+                className="absolute inset-0 h-full w-full object-contain pointer-events-none"
+              />
+              <div className="pointer-events-none absolute top-3 left-3 rounded-md border border-white/10 bg-[#0a0a09]/75 px-2.5 py-1 text-[10.5px] font-medium tracking-[0.08em] uppercase text-[#e6e1d7] backdrop-blur-md whitespace-nowrap">
+                {leftLabel}
+              </div>
+            </div>
+            <div className="relative h-full w-full overflow-hidden rounded-lg bg-[#080807] outline outline-1 -outline-offset-1 outline-white/10 shadow-[0_24px_70px_rgba(0,0,0,0.65)]">
+              <img
+                ref={rightImgRef}
+                src={activeRight}
+                alt="After"
+                className="absolute inset-0 h-full w-full object-contain pointer-events-none"
+              />
+              <div className="pointer-events-none absolute top-3 right-3 rounded-md border border-[#dfa958]/30 bg-[#0a0a09]/75 px-2.5 py-1 text-[10.5px] font-medium tracking-[0.08em] uppercase text-[#dfa958] backdrop-blur-md whitespace-nowrap">
+                {rightLabel}
+              </div>
+            </div>
+          </div>
+        ) : (
         <div
           ref={stageRef}
+          onDoubleClick={() => mode === "split" && setSplit(50)}
           onMouseDown={(e) => {
             if (mode !== "split") return;
             draggingRef.current = true;
@@ -201,6 +228,7 @@ export default function CompareCanvas({
             </div>
           )}
         </div>
+        )}
       </div>
 
       {/* Calibrated Floating Bottom Darkroom HUD */}
@@ -215,6 +243,7 @@ export default function CompareCanvas({
             <div className="flex items-center rounded-lg border border-white/[0.08] bg-[#0a0a09] p-0.5">
               {[
                 ["split", "Split"],
+                ["side", "2-Up"],
                 ["overlay", "Overlay"],
                 ["diff", "Diff"],
               ].map(([k, lbl]) => (

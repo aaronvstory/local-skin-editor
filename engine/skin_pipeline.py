@@ -229,20 +229,26 @@ def recomposite_native(
     taper[:, -border:] *= np.linspace(1, 0, border, dtype=np.float32)[None, :]
     alpha_work = (allow_f32 * taper)[..., None]
 
-    # 3-band decomposition: keep macro tone locked to original, transfer mid + micro skin pores.
-    sigma_lo = 18.0 if mode == "standard" else 28.0
-    sigma_hi = 3.0
-    o_lo = cv2.GaussianBlur(o_work_f32, (0, 0), sigma_lo)
-    e_lo = cv2.GaussianBlur(e_work_f32, (0, 0), sigma_lo)
-    o_hi = o_work_f32 - cv2.GaussianBlur(o_work_f32, (0, 0), sigma_hi)
-    e_hi = e_work_f32 - cv2.GaussianBlur(e_work_f32, (0, 0), sigma_hi)
-    o_mid = o_work_f32 - o_lo - o_hi
-    e_mid = e_work_f32 - e_lo - e_hi
+    # 3-band decomposition (exact Phase 0 bake-off winner: ~96.5% identity match).
+    # Macro (> sM) stays 100% locked to original; only micro pores + controlled meso transfer.
+    s_max = max(s_h, s_w)
+    sm = max(1.5, 0.003 * s_max)
+    sM = max(4.0, 0.012 * s_max)
+    g_o_sm = cv2.GaussianBlur(o_work_f32, (0, 0), sm)
+    g_e_sm = cv2.GaussianBlur(e_work_f32, (0, 0), sm)
+    g_o_sM = cv2.GaussianBlur(o_work_f32, (0, 0), sM)
+    g_e_sM = cv2.GaussianBlur(e_work_f32, (0, 0), sM)
 
-    w_lo = 0.12 if mode == "standard" else 0.30
-    w_mid = 0.85 if mode == "standard" else 1.0
-    w_hi = 1.0
-    delta_work = ((e_lo - o_lo) * w_lo + (e_mid - o_mid) * w_mid + (e_hi - o_hi) * w_hi) * (tex / 0.37)
+    micro_o = o_work_f32 - g_o_sm
+    micro_e = e_work_f32 - g_e_sm
+    meso_o = g_o_sm - g_o_sM
+    meso_e = g_e_sm - g_e_sM
+
+    t0_ref = 0.37
+    a = min(1.0, tex / t0_ref)
+    g = 1.0 if tex <= t0_ref else 1.0 + 0.5 * (tex - t0_ref) / (1.0 - t0_ref)
+    w_meso = 0.35 if mode == "heavy" else 0.12
+    delta_work = a * (w_meso * (meso_e - meso_o) + (g * micro_e - micro_o))
     delta_work = np.clip(delta_work, -90.0, 90.0) * alpha_work
 
     x1, y1, x2, y2 = crop_box
@@ -307,5 +313,5 @@ def render_class_highlight_overlay(
     m = cv2.resize((labels_o == cid).astype(np.uint8), (face.shape[1], face.shape[0]), interpolation=cv2.INTER_NEAREST)
     tint = face.astype(np.float32)
     mask_b = m > 0
-    tint[mask_b] = tint[mask_b] * 0.55 + np.array([59.0, 130.0, 246.0], dtype=np.float32) * 0.45
+    tint[mask_b] = tint[mask_b] * 0.55 + np.array([223.0, 169.0, 88.0], dtype=np.float32) * 0.45
     return np.clip(tint, 0, 255).astype(np.uint8)
