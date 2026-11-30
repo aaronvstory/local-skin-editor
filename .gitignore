@@ -26,6 +26,7 @@ bakeoff/results/
 bakeoff/*.html
 bakeoff/samples_out/
 enhancor-samples/
+share/
 *.zip
 *.png
 *.jpg

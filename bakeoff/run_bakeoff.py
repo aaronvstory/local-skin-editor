@@ -652,6 +652,70 @@ def img_to_data_uri(rgb_u8: np.ndarray, max_dim: Optional[int] = None, fmt: str 
     return f"data:{mime};base64,{b64}"
 
 
+def compute_three_zoom_boxes(
+    crop_box: Tuple[int, int, int, int],
+    labels_o_work: np.ndarray,
+) -> Dict[str, Tuple[int, int, int]]:
+    """Compute fixed (bx1, by1, side) single-region boxes in face-crop space once per face
+    so Original and every engine get 100% identical un-spliced Cheek / Eye / Lips crops."""
+    x1, y1, x2, y2 = crop_box
+    nat_w, nat_h = x2 - x1, y2 - y1
+    labels_nat = cv2.resize(labels_o_work, (nat_w, nat_h), interpolation=cv2.INTER_NEAREST)
+
+    def _box(mask: np.ndarray, fb_cx: float, fb_cy: float, frac: float = 0.27) -> Tuple[int, int, int]:
+        side = max(96, int(round(min(nat_w, nat_h) * frac)))
+        ys, xs = np.where(mask)
+        if len(xs) > 15:
+            cx, cy = int(np.median(xs)), int(np.median(ys))
+        else:
+            cx, cy = int(nat_w * fb_cx), int(nat_h * fb_cy)
+        bx1 = max(0, min(cx - side // 2, nat_w - side))
+        by1 = max(0, min(cy - side // 2, nat_h - side))
+        return (bx1, by1, side)
+
+    skin_mask = labels_nat == CLASS_ID["skin"]
+    l_eye_m = labels_nat == CLASS_ID["l_eye"]
+    r_eye_m = labels_nat == CLASS_ID["r_eye"]
+    # Pick the viewer-left eye cleanly (smaller median X) so crop centers on one real eye.
+    lx = np.where(l_eye_m)[1]
+    rx = np.where(r_eye_m)[1]
+    if len(lx) > 15 and len(rx) > 15:
+        eye_mask = l_eye_m if np.median(lx) < np.median(rx) else r_eye_m
+    else:
+        eye_mask = l_eye_m | r_eye_m
+
+    lip_mask = np.isin(labels_nat, [CLASS_ID["mouth"], CLASS_ID["u_lip"], CLASS_ID["l_lip"]])
+    eye_ys = np.where(l_eye_m | r_eye_m)[0]
+    lip_ys = np.where(lip_mask)[0]
+    cheek_mask = np.zeros_like(skin_mask)
+    if len(eye_ys) > 0 and len(lip_ys) > 0:
+        y_top = int(np.percentile(eye_ys, 90))
+        y_bot = int(np.percentile(lip_ys, 50))
+        cheek_mask[y_top:max(y_top + 10, y_bot), : nat_w // 2] = skin_mask[
+            y_top:max(y_top + 10, y_bot), : nat_w // 2
+        ]
+
+    return {
+        "cheek": _box(cheek_mask, 0.35, 0.56, frac=0.26),
+        "eye": _box(eye_mask, 0.39, 0.42, frac=0.26),
+        "lip": _box(lip_mask, 0.50, 0.68, frac=0.26),
+    }
+
+
+def slice_three_zoom_crops(
+    rgb_u8: np.ndarray,
+    crop_box: Tuple[int, int, int, int],
+    boxes: Dict[str, Tuple[int, int, int]],
+) -> Dict[str, np.ndarray]:
+    x1, y1, x2, y2 = crop_box
+    face_rgb = rgb_u8[y1:y2, x1:x2]
+    out: Dict[str, np.ndarray] = {}
+    for k, (bx1, by1, side) in boxes.items():
+        patch = face_rgb[by1 : by1 + side, bx1 : bx1 + side]
+        out[k] = cv2.resize(patch, (256, 256), interpolation=cv2.INTER_CUBIC)
+    return out
+
+
 def extract_zoom_crops(
     rgb_u8: np.ndarray,
     crop_box: Tuple[int, int, int, int],
@@ -900,8 +964,8 @@ def build_html_report(
     snap_after: Dict[str, Any],
     report_path: Path,
 ) -> None:
-    # Build original baselines
-    originals: Dict[str, Dict[str, str]] = {}
+    # Build original baselines and shared per-face crop boxes (un-spliced Cheek / Eye / Lips)
+    originals: Dict[str, Dict[str, Any]] = {}
     for face_id, img_path in faces:
         with Image.open(img_path) as im:
             rgb_u8 = np.array(ImageOps.exif_transpose(im).convert("RGB"))
@@ -914,11 +978,15 @@ def build_html_report(
         S = working_size(x2 - x1)
         o_work_u8 = cv2.resize(rgb_u8[y1:y2, x1:x2], (S, S), interpolation=cv2.INTER_LANCZOS4)
         labels_o = parser.parse(o_work_u8)
-        cheek_u8, edge_u8 = extract_zoom_crops(rgb_u8, crop_box, labels_o)
+        zboxes = compute_three_zoom_boxes(crop_box, labels_o)
+        zcrops = slice_three_zoom_crops(rgb_u8, crop_box, zboxes)
         originals[face_id] = {
-            "thumb_uri": img_to_data_uri(rgb_u8[y1:y2, x1:x2], max_dim=360),
-            "cheek_uri": img_to_data_uri(cheek_u8, fmt="PNG"),
-            "edge_uri": img_to_data_uri(edge_u8, fmt="PNG"),
+            "crop_box": crop_box,
+            "zboxes": zboxes,
+            "thumb_uri": img_to_data_uri(rgb_u8[y1:y2, x1:x2], max_dim=360, fmt="JPEG", quality=90),
+            "cheek_uri": img_to_data_uri(zcrops["cheek"], fmt="JPEG", quality=92),
+            "eye_uri": img_to_data_uri(zcrops["eye"], fmt="JPEG", quality=92),
+            "lip_uri": img_to_data_uri(zcrops["lip"], fmt="JPEG", quality=92),
             "dims": f"{iw}x{ih} (crop {x2-x1}px -> S={S})",
         }
 
@@ -962,9 +1030,12 @@ def build_html_report(
             cards = [
                 f"<div class='card orig'><div class='tag'>ORIGINAL ({orig['dims']})</div>"
                 f"<img class='full' src='{orig['thumb_uri']}'/>"
-                f"<div class='crops'><img src='{orig['cheek_uri']}' title='200% cheek'/>"
-                f"<img src='{orig['edge_uri']}' title='200% eye+lip edge'/></div>"
-                f"<div class='meta'>Reference · cheek + eye/lip 200%</div></div>"
+                f"<div class='crops'>"
+                f"<div class='cbox'><img src='{orig['cheek_uri']}' title='200% cheek'/><span>Cheek</span></div>"
+                f"<div class='cbox'><img src='{orig['eye_uri']}' title='200% eye'/><span>Eye</span></div>"
+                f"<div class='cbox'><img src='{orig['lip_uri']}' title='200% lips'/><span>Lips</span></div>"
+                f"</div>"
+                f"<div class='meta'>Reference · 200% cheek, eye, and lips</div></div>"
             ]
             for rec in engine_records:
                 rdata = rec.get("faces", {}).get(face_id, {}).get("runs", {}).get(rk)
@@ -977,11 +1048,36 @@ def build_html_report(
                     continue
                 al = rdata.get("align", {})
                 al_txt = f"dx={al.get('dx')},dy={al.get('dy')}" if al.get("applied") else "id"
+                c_uri = rdata["cheek_uri"]
+                e_uri = rdata.get("eye_uri")
+                l_uri = rdata.get("lip_uri")
+                out_p = Path(rdata.get("out_file", ""))
+                if out_p.is_file():
+                    with Image.open(out_p) as oim:
+                        out_rgb = np.array(oim.convert("RGB"))
+                    zc = slice_three_zoom_crops(out_rgb, orig["crop_box"], orig["zboxes"])
+                    c_uri = img_to_data_uri(zc["cheek"], fmt="JPEG", quality=92)
+                    e_uri = img_to_data_uri(zc["eye"], fmt="JPEG", quality=92)
+                    l_uri = img_to_data_uri(zc["lip"], fmt="JPEG", quality=92)
+                if e_uri and l_uri:
+                    crops_html = (
+                        f"<div class='crops'>"
+                        f"<div class='cbox'><img src='{c_uri}' title='200% cheek'/><span>Cheek</span></div>"
+                        f"<div class='cbox'><img src='{e_uri}' title='200% eye'/><span>Eye</span></div>"
+                        f"<div class='cbox'><img src='{l_uri}' title='200% lips'/><span>Lips</span></div>"
+                        f"</div>"
+                    )
+                else:
+                    crops_html = (
+                        f"<div class='crops two'>"
+                        f"<div class='cbox'><img src='{c_uri}' title='200% cheek'/><span>Cheek</span></div>"
+                        f"<div class='cbox'><img src='{rdata['edge_uri']}' title='200% detail'/><span>Detail</span></div>"
+                        f"</div>"
+                    )
                 cards.append(
                     f"<div class='card'><div class='tag'>{html.escape(rec['label'])}</div>"
                     f"<img class='full' src='{rdata['thumb_uri']}'/>"
-                    f"<div class='crops'><img src='{rdata['cheek_uri']}' title='200% cheek'/>"
-                    f"<img src='{rdata['edge_uri']}' title='200% eye+lip edge'/></div>"
+                    f"{crops_html}"
                     f"<div class='meta'>{rdata['warm_s']}s · {rdata['vram_mib']:.0f}MiB · "
                     f"cos={rdata['identity_cos']} · align={al_txt} · str={rdata['strength']}</div></div>"
                 )
@@ -1034,14 +1130,17 @@ def build_html_report(
   th {{ background: #1c1c22; }}
   .note {{ max-width: 260px; font-size: 12px; color: #a1a1aa; }}
   .face-sec {{ margin-bottom: 36px; border-top: 2px solid #27272a; padding-top: 18px; }}
-  .grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 12px; margin-bottom: 16px; }}
-  .card {{ background: #141418; border: 1px solid #27272a; border-radius: 8px; padding: 8px; }}
+  .grid {{ display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }}
+  .card {{ flex: 1 1 285px; max-width: 340px; background: #141418; border: 1px solid #27272a; border-radius: 8px; padding: 8px; }}
   .card.orig {{ border-color: #3b82f6; }}
   .card.fail {{ border-color: #7f1d1d; }}
   .tag {{ font-size: 12px; font-weight: 600; margin-bottom: 6px; color: #f4f4f5; }}
   img.full {{ width: 100%; border-radius: 4px; display: block; }}
-  .crops {{ display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-top: 6px; }}
-  .crops img {{ width: 100%; border-radius: 3px; border: 1px solid #27272a; }}
+  .crops {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-top: 6px; }}
+  .crops.two {{ grid-template-columns: 1fr 1fr; }}
+  .cbox {{ position: relative; border-radius: 3px; overflow: hidden; border: 1px solid #27272a; background: #09090b; }}
+  .cbox img {{ width: 100%; display: block; aspect-ratio: 1 / 1; object-fit: cover; }}
+  .cbox span {{ position: absolute; left: 3px; bottom: 3px; font-size: 10px; font-weight: 700; padding: 1px 4px; border-radius: 3px; background: rgba(9,9,11,0.78); color: #e4e4e7; }}
   .meta {{ font-size: 11px; color: #a1a1aa; margin-top: 6px; }}
   .err {{ font-size: 12px; color: #fca5a5; white-space: pre-wrap; }}
   .trow {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }}
