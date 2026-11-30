@@ -33,12 +33,12 @@ import numpy as np
 
 from bakeoff.run_bakeoff import (
     ALL_ENGINES,
+    CLASS_ID,
     DEFAULT_LOCKED,
     BiSeNetParser,
     FaceAnalyzer,
     compute_square_crop,
     ecc_align,
-    extract_zoom_crops,
     img_to_data_uri,
     recomposite_native,
     strength_for,
@@ -79,6 +79,40 @@ def _detect_kps(rgb: np.ndarray, analyzer: FaceAnalyzer) -> np.ndarray:
     return (f.kps / scale).astype(np.float32)
 
 
+def _fit_similarity_umeyama(src_pts: np.ndarray, dst_pts: np.ndarray) -> np.ndarray:
+    """Exact least-squares 4-DOF similarity transform (scale + rotation + shift)
+    across all 5 facial landmarks (no points dropped)."""
+    src = src_pts.astype(np.float64)
+    dst = dst_pts.astype(np.float64)
+    mu_s = src.mean(axis=0)
+    mu_d = dst.mean(axis=0)
+    cs = src - mu_s
+    cd = dst - mu_d
+    var_s = float(np.sum(cs ** 2) / len(src))
+    if var_s < 1e-9:
+        return np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], dtype=np.float32)
+    cov = (cd.T @ cs) / len(src)
+    U, S, Vt = np.linalg.svd(cov)
+    d = np.ones(2, dtype=np.float64)
+    if np.linalg.det(U) * np.linalg.det(Vt) < 0:
+        d[-1] = -1.0
+    R = U @ np.diag(d) @ Vt
+    scale = float(np.sum(S * d) / var_s)
+    t = mu_d - scale * (R @ mu_s)
+    M = np.zeros((2, 3), dtype=np.float32)
+    M[:, :2] = (scale * R).astype(np.float32)
+    M[:, 2] = t.astype(np.float32)
+    return M
+
+
+def _measure_landmark_err(rgb: np.ndarray, orig_kps: np.ndarray, analyzer: FaceAnalyzer) -> float:
+    try:
+        pk = _detect_kps(rgb, analyzer)
+        return float(np.hypot(pk[:, 0] - orig_kps[:, 0], pk[:, 1] - orig_kps[:, 1]).max())
+    except Exception:
+        return -1.0
+
+
 def _align_reference_to_source(
     ref_rgb: np.ndarray,
     orig_full: np.ndarray,
@@ -87,36 +121,32 @@ def _align_reference_to_source(
     analyzer: FaceAnalyzer,
 ) -> tuple[np.ndarray, float]:
     """Warp *ref_rgb* (any resolution/crop/aspect) into *orig_full*'s exact
-    pixel coordinates using 5-point landmark similarity + sub-pixel ECC polish.
+    pixel coordinates using 5-point Umeyama similarity + guarded ECC polish.
     Returns (aligned_rgb, max_landmark_error_px)."""
     ih, iw = orig_full.shape[:2]
     ref_kps = _detect_kps(ref_rgb, analyzer)
 
-    # Step 1: exact 4-DOF similarity transform (scale + rotation + translation)
-    # straight from native reference resolution to source coordinates.
-    M, _inliers = cv2.estimateAffinePartial2D(ref_kps, orig_kps, method=cv2.LMEDS)
-    if M is None:
-        aligned = cv2.resize(ref_rgb, (iw, ih), interpolation=cv2.INTER_AREA)
-    else:
-        # Downscale huge 8K references before warp to avoid aliasing.
-        rh, rw = ref_rgb.shape[:2]
-        src_for_warp = ref_rgb
-        M_use = M.astype(np.float32).copy()
-        if max(rh, rw) > max(ih, iw) * 2:
-            ds = (max(ih, iw) * 2.0) / max(rh, rw)
-            src_for_warp = cv2.resize(
-                ref_rgb, (int(round(rw * ds)), int(round(rh * ds))), interpolation=cv2.INTER_AREA
-            )
-            M_use[:, :2] /= ds
-        aligned = cv2.warpAffine(
-            src_for_warp,
-            M_use,
-            (iw, ih),
-            flags=cv2.INTER_CUBIC,
-            borderMode=cv2.BORDER_REPLICATE,
+    # Step 1: exact 4-DOF least-squares similarity across all 5 landmarks.
+    M_use = _fit_similarity_umeyama(ref_kps, orig_kps)
+    rh, rw = ref_rgb.shape[:2]
+    src_for_warp = ref_rgb
+    if max(rh, rw) > max(ih, iw) * 2:
+        ds = (max(ih, iw) * 2.0) / max(rh, rw)
+        src_for_warp = cv2.resize(
+            ref_rgb, (int(round(rw * ds)), int(round(rh * ds))), interpolation=cv2.INTER_AREA
         )
+        M_use = M_use.copy()
+        M_use[:, :2] /= ds
+    aligned = cv2.warpAffine(
+        src_for_warp,
+        M_use,
+        (iw, ih),
+        flags=cv2.INTER_CUBIC,
+        borderMode=cv2.BORDER_REPLICATE,
+    )
+    err1 = _measure_landmark_err(aligned, orig_kps, analyzer)
 
-    # Step 2: fine sub-pixel ECC refinement on the face crop (clamped <= 6 px).
+    # Step 2: guarded sub-pixel ECC polish (keep ONLY if it improves landmark alignment).
     x1, y1, x2, y2 = crop_box
     g_o = cv2.GaussianBlur(
         cv2.cvtColor(orig_full[y1:y2, x1:x2], cv2.COLOR_RGB2GRAY).astype(np.float32), (0, 0), 3.0
@@ -125,38 +155,86 @@ def _align_reference_to_source(
         cv2.cvtColor(aligned[y1:y2, x1:x2], cv2.COLOR_RGB2GRAY).astype(np.float32), (0, 0), 3.0
     )
     warp = np.eye(2, 3, dtype=np.float32)
+    best_img = aligned
+    best_err = err1
     try:
         cc, warp = cv2.findTransformECC(
             g_o, g_r, warp, cv2.MOTION_EUCLIDEAN,
             (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 100, 1e-5), None, 3
         )
         shift = float(np.hypot(warp[0, 2], warp[1, 2]))
-        if cc >= 0.85 and shift <= 6.0:
-            # Convert crop-local ECC inverse warp to full-frame affine shift.
-            # For small Euclidean shift around crop origin: adjust translation.
+        if cc >= 0.88 and shift <= 4.0:
             R = warp[:, :2]
             t = warp[:, 2]
-            # Full-frame transform mapping dst -> src: x_src = R*(x_dst - p0) + t + p0
             p0 = np.array([x1, y1], dtype=np.float32)
             t_full = t + p0 - R @ p0
             warp_full = np.hstack([R, t_full.reshape(2, 1)]).astype(np.float32)
-            aligned = cv2.warpAffine(
+            cand = cv2.warpAffine(
                 aligned,
                 warp_full,
                 (iw, ih),
                 flags=cv2.INTER_CUBIC | cv2.WARP_INVERSE_MAP,
                 borderMode=cv2.BORDER_REPLICATE,
             )
+            err2 = _measure_landmark_err(cand, orig_kps, analyzer)
+            if err2 >= 0 and (best_err < 0 or err2 <= best_err):
+                best_img = cand
+                best_err = err2
     except cv2.error:
         pass
 
-    # Measure final residual landmark error in source pixel space.
-    try:
-        post_kps = _detect_kps(aligned, analyzer)
-        max_err = float(np.hypot(post_kps[:, 0] - orig_kps[:, 0], post_kps[:, 1] - orig_kps[:, 1]).max())
-    except Exception:
-        max_err = -1.0
-    return aligned, round(max_err, 2)
+    return best_img, round(best_err, 2)
+
+
+def _compute_zoom_boxes(
+    crop_box,
+    orig_kps: np.ndarray,
+    labels_o_work: np.ndarray,
+) -> Dict[str, tuple[int, int, int]]:
+    """Compute fixed (bx1, by1, side) single-region crop boxes in face-crop coordinates
+    once from source.jpg so every model gets 100% identical un-spliced zoom framing."""
+    x1, y1, x2, y2 = crop_box
+    nat_w, nat_h = x2 - x1, y2 - y1
+    kps_local = orig_kps - np.array([[x1, y1]], dtype=np.float32)
+
+    def _clamped_box(cx: float, cy: float, frac: float) -> tuple[int, int, int]:
+        side = max(112, int(round(min(nat_w, nat_h) * frac)))
+        bx1 = int(round(max(0, min(cx - side / 2.0, nat_w - side))))
+        by1 = int(round(max(0, min(cy - side / 2.0, nat_h - side))))
+        return (bx1, by1, side)
+
+    # 1. Cheek skin & pores (between left eye and left mouth corner, shifted slightly outward).
+    le = kps_local[0]
+    lm = kps_local[3]
+    cheek_cx = float(le[0] - (kps_local[2][0] - le[0]) * 0.25)
+    cheek_cy = float(le[1] * 0.45 + lm[1] * 0.55)
+    # 2. Eye & brow detail (centered on viewer-left eye + brow).
+    eye_cx = float(le[0])
+    eye_cy = float(le[1] - nat_h * 0.02)
+    # 3. Lips & chin detail (centered cleanly on mouth midpoint).
+    rm = kps_local[4]
+    lip_cx = float((lm[0] + rm[0]) * 0.5)
+    lip_cy = float((lm[1] + rm[1]) * 0.5 + nat_h * 0.01)
+
+    return {
+        "cheek": _clamped_box(cheek_cx, cheek_cy, 0.27),
+        "eye": _clamped_box(eye_cx, eye_cy, 0.27),
+        "lip": _clamped_box(lip_cx, lip_cy, 0.27),
+    }
+
+
+def _slice_zoom_crops(
+    rgb_u8: np.ndarray,
+    crop_box,
+    zoom_boxes: Dict[str, tuple[int, int, int]],
+) -> Dict[str, np.ndarray]:
+    x1, y1, x2, y2 = crop_box
+    face_rgb = rgb_u8[y1:y2, x1:x2]
+    out: Dict[str, np.ndarray] = {}
+    for name, (bx1, by1, side) in zoom_boxes.items():
+        patch = face_rgb[by1 : by1 + side, bx1 : bx1 + side]
+        out[name] = cv2.resize(patch, (320, 320), interpolation=cv2.INTER_CUBIC)
+    return out
 
 
 def _make_entry(
@@ -174,7 +252,7 @@ def _make_entry(
     orig_full: np.ndarray,
     orig_kps: np.ndarray,
     crop_box,
-    labels_o,
+    zoom_boxes: Dict[str, tuple[int, int, int]],
     analyzer: FaceAnalyzer,
     native_dims: str,
     align_to_source: bool = False,
@@ -187,16 +265,13 @@ def _make_entry(
         )
     elif rgb_native.shape[:2] != (ih, iw):
         aligned_ref = cv2.resize(rgb_native, (iw, ih), interpolation=cv2.INTER_AREA)
+        align_err = round(_measure_landmark_err(aligned_ref, orig_kps, analyzer), 2)
     else:
         aligned_ref = rgb_native
-        try:
-            pk = _detect_kps(aligned_ref, analyzer)
-            align_err = round(float(np.hypot(pk[:, 0] - orig_kps[:, 0], pk[:, 1] - orig_kps[:, 1]).max()), 2)
-        except Exception:
-            align_err = -1.0
+        align_err = round(_measure_landmark_err(aligned_ref, orig_kps, analyzer), 2)
     x1, y1, x2, y2 = crop_box
     sim = analyzer.identity_similarity(orig_full, aligned_ref)
-    cheek_u8, edge_u8 = extract_zoom_crops(aligned_ref, crop_box, labels_o)
+    crops = _slice_zoom_crops(aligned_ref, crop_box, zoom_boxes)
     face_crop = aligned_ref[y1:y2, x1:x2]
     return {
         "id": entry_id,
@@ -212,10 +287,11 @@ def _make_entry(
         "identity_cos": sim,
         "align_err_px": align_err,
         "native_dims": native_dims,
-        "face_uri": img_to_data_uri(face_crop, max_dim=880, fmt="JPEG", quality=92),
-        "full_uri": img_to_data_uri(aligned_ref, max_dim=880, fmt="JPEG", quality=90),
-        "cheek_uri": img_to_data_uri(cheek_u8, fmt="PNG"),
-        "edge_uri": img_to_data_uri(edge_u8, fmt="PNG"),
+        "face_uri": img_to_data_uri(face_crop, max_dim=880, fmt="JPEG", quality=90),
+        "full_uri": img_to_data_uri(aligned_ref, max_dim=880, fmt="JPEG", quality=88),
+        "cheek_uri": img_to_data_uri(crops["cheek"], fmt="JPEG", quality=94),
+        "eye_uri": img_to_data_uri(crops["eye"], fmt="JPEG", quality=94),
+        "lip_uri": img_to_data_uri(crops["lip"], fmt="JPEG", quality=94),
     }
 
 
@@ -274,14 +350,16 @@ def build_html(entries: List[Dict[str, Any]], source_dims: str, out_path: Path) 
   .mcard .v {{ font-size:15px; font-weight:700; margin-top:2px; }}
   .gallery-sec {{ margin-top:24px; }}
   .gallery {{ display:flex; flex-wrap:wrap; gap:12px; margin-top:10px; }}
-  .gcard {{ flex:1 1 250px; max-width:310px; background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:10px; display:flex; flex-direction:column; gap:7px; }}
+  .gcard {{ flex:1 1 285px; max-width:335px; background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:10px; display:flex; flex-direction:column; gap:7px; }}
   .gcard.ref {{ border-color:#92400e; }}
   .gcard.local {{ border-color:#166534; }}
   .gcard.orig {{ border-color:#1d4ed8; }}
   .gtag {{ font-size:12px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }}
   .gcard img.thumb {{ width:100%; border-radius:6px; cursor:pointer; display:block; }}
-  .gcrops {{ display:grid; grid-template-columns:1fr 1fr; gap:5px; }}
-  .gcrops img {{ width:100%; border-radius:5px; border:1px solid var(--border); cursor:pointer; }}
+  .gcrops {{ display:grid; grid-template-columns:repeat(3, 1fr); gap:5px; }}
+  .gcrop-box {{ position:relative; border-radius:5px; overflow:hidden; border:1px solid var(--border); cursor:pointer; background:#09090b; }}
+  .gcrop-box img {{ width:100%; display:block; aspect-ratio:1/1; object-fit:cover; }}
+  .gcrop-cap {{ position:absolute; left:4px; bottom:4px; font-size:10px; font-weight:700; padding:1px 5px; border-radius:4px; background:rgba(9,9,11,0.78); color:#e4e4e7; pointer-events:none; }}
   .gmeta {{ font-size:11px; color:var(--dim); }}
   .gacts {{ display:flex; gap:6px; }}
   .gacts button {{ flex:1; background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:5px 8px; font-size:12px; font-weight:600; cursor:pointer; }}
@@ -322,8 +400,9 @@ def build_html(entries: List[Dict[str, Any]], source_dims: str, out_path: Path) 
         <div class="sec-title">4. Zoom View inside Slider</div>
         <div class="seg" id="viewSeg">
           <button class="active" onclick="setView('face_uri', false, this)">Face Close-Up</button>
-          <button onclick="setView('cheek_uri', false, this)">200% Cheek Pores</button>
-          <button onclick="setView('edge_uri', false, this)">200% Eyes &amp; Lips</button>
+          <button onclick="setView('cheek_uri', false, this)">200% Cheek</button>
+          <button onclick="setView('eye_uri', false, this)">200% Eye</button>
+          <button onclick="setView('lip_uri', false, this)">200% Lips</button>
           <button onclick="setView('full_uri', true, this)">Full 9:16</button>
         </div>
       </div>
@@ -454,8 +533,9 @@ function renderGallery() {{
       <div class="gtag" title="${{e.label}}">${{e.label}}</div>
       <img class="thumb" src="${{e.face_uri}}" onclick="pickRightExact('${{e.id}}')" title="Load on RIGHT"/>
       <div class="gcrops">
-        <img src="${{e.cheek_uri}}" onclick="pickRightExact('${{e.id}}'); setView('cheek_uri', false, document.querySelectorAll('#viewSeg button')[1])" title="200% cheek pores"/>
-        <img src="${{e.edge_uri}}" onclick="pickRightExact('${{e.id}}'); setView('edge_uri', false, document.querySelectorAll('#viewSeg button')[2])" title="200% eye + lip edge"/>
+        <div class="gcrop-box" onclick="pickRightExact('${{e.id}}'); setView('cheek_uri', false, document.querySelectorAll('#viewSeg button')[1])" title="200% cheek skin"><img src="${{e.cheek_uri}}" alt="Cheek"/><span class="gcrop-cap">Cheek</span></div>
+        <div class="gcrop-box" onclick="pickRightExact('${{e.id}}'); setView('eye_uri', false, document.querySelectorAll('#viewSeg button')[2])" title="200% eye and brow"><img src="${{e.eye_uri}}" alt="Eye"/><span class="gcrop-cap">Eye</span></div>
+        <div class="gcrop-box" onclick="pickRightExact('${{e.id}}'); setView('lip_uri', false, document.querySelectorAll('#viewSeg button')[3])" title="200% lips and chin"><img src="${{e.lip_uri}}" alt="Lips"/><span class="gcrop-cap">Lips</span></div>
       </div>
       <div class="gmeta">${{speed}} · ID ${{sim}} · ${{e.native_dims}}</div>
       <div class="gacts">
@@ -551,19 +631,21 @@ def main() -> int:
     o_work_u8 = cv2.resize(orig_full[y1:y2, x1:x2], (S, S), interpolation=cv2.INTER_LANCZOS4)
     o_work_f32 = o_work_u8.astype(np.float32)
     labels_o = parser.parse(o_work_u8)
+    zoom_boxes = _compute_zoom_boxes(crop_box, orig_kps, labels_o)
     pil_crop = Image.fromarray(o_work_u8)
 
-    entries_by_id: Dict[str, Dict[str, Any]] = {}
+    prev_entries: Dict[str, Dict[str, Any]] = {}
     if ENTRIES_JSON.is_file():
         try:
             for item in json.loads(ENTRIES_JSON.read_text(encoding="utf-8")):
-                entries_by_id[item["id"]] = item
+                prev_entries[item["id"]] = item
         except Exception:
             pass
+    entries_by_id: Dict[str, Dict[str, Any]] = {}
 
     entries_by_id["original"] = _make_entry(
         "original", "ORIGINAL", "original", "Original (source.jpg)", "Original (source.jpg)",
-        "", 0.0, 0.0, 0.0, 0.0, orig_full, orig_full, orig_kps, crop_box, labels_o, analyzer, f"{iw}x{ih}",
+        "", 0.0, 0.0, 0.0, 0.0, orig_full, orig_full, orig_kps, crop_box, zoom_boxes, analyzer, f"{iw}x{ih}",
     )
 
     for p in sorted(SAMPLES_DIR.iterdir()):
@@ -578,11 +660,35 @@ def main() -> int:
         ent = _make_entry(
             eid, "ENHANCOR OFFICIAL", "enhancor_official",
             f"Enhancor Official · {p.name}", f"Enhancor: {p.name}",
-            "", 0.0, 0.0, 0.0, 0.0, ref_rgb, orig_full, orig_kps, crop_box, labels_o, analyzer, f"{rw}x{rh}",
+            "", 0.0, 0.0, 0.0, 0.0, ref_rgb, orig_full, orig_kps, crop_box, zoom_boxes, analyzer, f"{rw}x{rh}",
             align_to_source=True,
         )
         print(f"[studio] Aligned {p.name}: max_landmark_err={ent['align_err_px']}px, cos={ent['identity_cos']}", flush=True)
         entries_by_id[eid] = ent
+
+    # Refresh all cached local PNGs already on disk so every entry gets clean crops + verified alignment.
+    for ekey in ALL_ENGINES.keys():
+        fname = FRIENDLY_ENGINE_NAMES.get(ekey, ekey)
+        for mode in ("standard", "heavy"):
+            for realism in (0.5, 1.3, 3.0):
+                rk = f"{mode}_r{realism}"
+                out_png = SAMPLES_OUT / f"source_{ekey}_{rk}_t0.37.png"
+                if not out_png.is_file():
+                    continue
+                eid = f"local_{ekey}_{rk}"
+                prev = prev_entries.get(eid, {})
+                out_u8 = _load_rgb(out_png)
+                ent = _make_entry(
+                    eid, "LOCAL", ekey,
+                    f"{fname} · {mode.title()} r={realism}", fname,
+                    mode, realism,
+                    float(prev.get("warm_s", 0.0)),
+                    float(prev.get("vram_mib", 0.0)),
+                    float(prev.get("recomp_ms", 0.0)),
+                    out_u8, orig_full, orig_kps, crop_box, zoom_boxes, analyzer, f"{iw}x{ih}",
+                )
+                print(f"[studio] Verified cached {eid}: max_landmark_err={ent['align_err_px']}px, cos={ent['identity_cos']}", flush=True)
+                entries_by_id[eid] = ent
 
     if not args.skip_gpu:
         import torch
@@ -625,7 +731,7 @@ def main() -> int:
                             eid, "LOCAL", ekey,
                             f"{fname} · {mode.title()} r={realism}", fname,
                             mode, realism, warm_s, vram, recomp_ms,
-                            out_u8, orig_full, orig_kps, crop_box, labels_o, analyzer, f"{iw}x{ih}",
+                            out_u8, orig_full, orig_kps, crop_box, zoom_boxes, analyzer, f"{iw}x{ih}",
                         )
                         print(f"[studio] {ekey} {rk}: {warm_s}s, {vram:.0f}MiB, align={al}", flush=True)
             except Exception as exc:
