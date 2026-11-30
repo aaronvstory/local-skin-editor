@@ -1,0 +1,43 @@
+# Local Python environment, caches, and temp
+.venv/
+venv/
+.uv_cache/
+.tmp/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Local model weights and Hugging Face cache (multi-GB)
+models/
+hf_cache/
+*.onnx
+*.safetensors
+*.gguf
+*.pth
+*.pt
+*.bin
+*.ckpt
+
+# Bake-off local inputs, outputs, and generated reports (never commit personal photos)
+bakeoff/faces.local.json
+bakeoff/out/
+bakeoff/results/
+bakeoff/report.html
+*.png
+*.jpg
+*.jpeg
+*.webp
+
+# Node / Electron build outputs
+node_modules/
+web/dist/
+electron/dist/
+electron/out/
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+nul
+*.part
+*.log
