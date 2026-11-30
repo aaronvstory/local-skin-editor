@@ -64,6 +64,101 @@ def _load_rgb(path: Path) -> np.ndarray:
         return np.array(ImageOps.exif_transpose(im).convert("RGB"))
 
 
+def _detect_kps(rgb: np.ndarray, analyzer: FaceAnalyzer) -> np.ndarray:
+    """Detect 5-point facial landmarks in native pixel coordinates of *rgb*."""
+    h, w = rgb.shape[:2]
+    scale = 1.0
+    det = rgb
+    if max(h, w) > 2000:
+        scale = 1920.0 / max(h, w)
+        det = cv2.resize(rgb, (int(round(w * scale)), int(round(h * scale))), interpolation=cv2.INTER_AREA)
+    faces = analyzer.app.get(cv2.cvtColor(det, cv2.COLOR_RGB2BGR))
+    if not faces:
+        raise RuntimeError("No face detected for landmark alignment.")
+    f = max(faces, key=lambda x: (x.bbox[2] - x.bbox[0]) * (x.bbox[3] - x.bbox[1]))
+    return (f.kps / scale).astype(np.float32)
+
+
+def _align_reference_to_source(
+    ref_rgb: np.ndarray,
+    orig_full: np.ndarray,
+    orig_kps: np.ndarray,
+    crop_box,
+    analyzer: FaceAnalyzer,
+) -> tuple[np.ndarray, float]:
+    """Warp *ref_rgb* (any resolution/crop/aspect) into *orig_full*'s exact
+    pixel coordinates using 5-point landmark similarity + sub-pixel ECC polish.
+    Returns (aligned_rgb, max_landmark_error_px)."""
+    ih, iw = orig_full.shape[:2]
+    ref_kps = _detect_kps(ref_rgb, analyzer)
+
+    # Step 1: exact 4-DOF similarity transform (scale + rotation + translation)
+    # straight from native reference resolution to source coordinates.
+    M, _inliers = cv2.estimateAffinePartial2D(ref_kps, orig_kps, method=cv2.LMEDS)
+    if M is None:
+        aligned = cv2.resize(ref_rgb, (iw, ih), interpolation=cv2.INTER_AREA)
+    else:
+        # Downscale huge 8K references before warp to avoid aliasing.
+        rh, rw = ref_rgb.shape[:2]
+        src_for_warp = ref_rgb
+        M_use = M.astype(np.float32).copy()
+        if max(rh, rw) > max(ih, iw) * 2:
+            ds = (max(ih, iw) * 2.0) / max(rh, rw)
+            src_for_warp = cv2.resize(
+                ref_rgb, (int(round(rw * ds)), int(round(rh * ds))), interpolation=cv2.INTER_AREA
+            )
+            M_use[:, :2] /= ds
+        aligned = cv2.warpAffine(
+            src_for_warp,
+            M_use,
+            (iw, ih),
+            flags=cv2.INTER_CUBIC,
+            borderMode=cv2.BORDER_REPLICATE,
+        )
+
+    # Step 2: fine sub-pixel ECC refinement on the face crop (clamped <= 6 px).
+    x1, y1, x2, y2 = crop_box
+    g_o = cv2.GaussianBlur(
+        cv2.cvtColor(orig_full[y1:y2, x1:x2], cv2.COLOR_RGB2GRAY).astype(np.float32), (0, 0), 3.0
+    )
+    g_r = cv2.GaussianBlur(
+        cv2.cvtColor(aligned[y1:y2, x1:x2], cv2.COLOR_RGB2GRAY).astype(np.float32), (0, 0), 3.0
+    )
+    warp = np.eye(2, 3, dtype=np.float32)
+    try:
+        cc, warp = cv2.findTransformECC(
+            g_o, g_r, warp, cv2.MOTION_EUCLIDEAN,
+            (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 100, 1e-5), None, 3
+        )
+        shift = float(np.hypot(warp[0, 2], warp[1, 2]))
+        if cc >= 0.85 and shift <= 6.0:
+            # Convert crop-local ECC inverse warp to full-frame affine shift.
+            # For small Euclidean shift around crop origin: adjust translation.
+            R = warp[:, :2]
+            t = warp[:, 2]
+            # Full-frame transform mapping dst -> src: x_src = R*(x_dst - p0) + t + p0
+            p0 = np.array([x1, y1], dtype=np.float32)
+            t_full = t + p0 - R @ p0
+            warp_full = np.hstack([R, t_full.reshape(2, 1)]).astype(np.float32)
+            aligned = cv2.warpAffine(
+                aligned,
+                warp_full,
+                (iw, ih),
+                flags=cv2.INTER_CUBIC | cv2.WARP_INVERSE_MAP,
+                borderMode=cv2.BORDER_REPLICATE,
+            )
+    except cv2.error:
+        pass
+
+    # Measure final residual landmark error in source pixel space.
+    try:
+        post_kps = _detect_kps(aligned, analyzer)
+        max_err = float(np.hypot(post_kps[:, 0] - orig_kps[:, 0], post_kps[:, 1] - orig_kps[:, 1]).max())
+    except Exception:
+        max_err = -1.0
+    return aligned, round(max_err, 2)
+
+
 def _make_entry(
     entry_id: str,
     group: str,
@@ -77,16 +172,28 @@ def _make_entry(
     recomp_ms: float,
     rgb_native: np.ndarray,
     orig_full: np.ndarray,
+    orig_kps: np.ndarray,
     crop_box,
     labels_o,
     analyzer: FaceAnalyzer,
     native_dims: str,
+    align_to_source: bool = False,
 ) -> Dict[str, Any]:
     ih, iw = orig_full.shape[:2]
-    if rgb_native.shape[:2] != (ih, iw):
+    align_err = 0.0
+    if align_to_source:
+        aligned_ref, align_err = _align_reference_to_source(
+            rgb_native, orig_full, orig_kps, crop_box, analyzer
+        )
+    elif rgb_native.shape[:2] != (ih, iw):
         aligned_ref = cv2.resize(rgb_native, (iw, ih), interpolation=cv2.INTER_AREA)
     else:
         aligned_ref = rgb_native
+        try:
+            pk = _detect_kps(aligned_ref, analyzer)
+            align_err = round(float(np.hypot(pk[:, 0] - orig_kps[:, 0], pk[:, 1] - orig_kps[:, 1]).max()), 2)
+        except Exception:
+            align_err = -1.0
     x1, y1, x2, y2 = crop_box
     sim = analyzer.identity_similarity(orig_full, aligned_ref)
     cheek_u8, edge_u8 = extract_zoom_crops(aligned_ref, crop_box, labels_o)
@@ -103,9 +210,10 @@ def _make_entry(
         "vram_mib": vram_mib,
         "recomp_ms": recomp_ms,
         "identity_cos": sim,
+        "align_err_px": align_err,
         "native_dims": native_dims,
-        "face_uri": img_to_data_uri(face_crop, max_dim=960, fmt="JPEG", quality=94),
-        "full_uri": img_to_data_uri(aligned_ref, max_dim=960, fmt="JPEG", quality=92),
+        "face_uri": img_to_data_uri(face_crop, max_dim=880, fmt="JPEG", quality=92),
+        "full_uri": img_to_data_uri(aligned_ref, max_dim=880, fmt="JPEG", quality=90),
         "cheek_uri": img_to_data_uri(cheek_u8, fmt="PNG"),
         "edge_uri": img_to_data_uri(edge_u8, fmt="PNG"),
     }
@@ -437,6 +545,7 @@ def main() -> int:
         return 2
 
     crop_box = compute_square_crop(iw, ih, fbox, factor=1.65)
+    orig_kps = _detect_kps(orig_full, analyzer)
     x1, y1, x2, y2 = crop_box
     S = working_size(x2 - x1)
     o_work_u8 = cv2.resize(orig_full[y1:y2, x1:x2], (S, S), interpolation=cv2.INTER_LANCZOS4)
@@ -454,7 +563,7 @@ def main() -> int:
 
     entries_by_id["original"] = _make_entry(
         "original", "ORIGINAL", "original", "Original (source.jpg)", "Original (source.jpg)",
-        "", 0.0, 0.0, 0.0, 0.0, orig_full, orig_full, crop_box, labels_o, analyzer, f"{iw}x{ih}",
+        "", 0.0, 0.0, 0.0, 0.0, orig_full, orig_full, orig_kps, crop_box, labels_o, analyzer, f"{iw}x{ih}",
     )
 
     for p in sorted(SAMPLES_DIR.iterdir()):
@@ -463,15 +572,17 @@ def main() -> int:
         if p.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp"):
             continue
         eid = f"enhancor_{p.name}"
-        if eid not in entries_by_id:
-            print(f"[studio] Loading Enhancor Official sample: {p.name}", flush=True)
-            ref_rgb = _load_rgb(p)
-            rh, rw = ref_rgb.shape[:2]
-            entries_by_id[eid] = _make_entry(
-                eid, "ENHANCOR OFFICIAL", "enhancor_official",
-                f"Enhancor Official · {p.name}", f"Enhancor: {p.name}",
-                "", 0.0, 0.0, 0.0, 0.0, ref_rgb, orig_full, crop_box, labels_o, analyzer, f"{rw}x{rh}",
-            )
+        print(f"[studio] Aligning Enhancor Official sample: {p.name}", flush=True)
+        ref_rgb = _load_rgb(p)
+        rh, rw = ref_rgb.shape[:2]
+        ent = _make_entry(
+            eid, "ENHANCOR OFFICIAL", "enhancor_official",
+            f"Enhancor Official · {p.name}", f"Enhancor: {p.name}",
+            "", 0.0, 0.0, 0.0, 0.0, ref_rgb, orig_full, orig_kps, crop_box, labels_o, analyzer, f"{rw}x{rh}",
+            align_to_source=True,
+        )
+        print(f"[studio] Aligned {p.name}: max_landmark_err={ent['align_err_px']}px, cos={ent['identity_cos']}", flush=True)
+        entries_by_id[eid] = ent
 
     if not args.skip_gpu:
         import torch
@@ -514,7 +625,7 @@ def main() -> int:
                             eid, "LOCAL", ekey,
                             f"{fname} · {mode.title()} r={realism}", fname,
                             mode, realism, warm_s, vram, recomp_ms,
-                            out_u8, orig_full, crop_box, labels_o, analyzer, f"{iw}x{ih}",
+                            out_u8, orig_full, orig_kps, crop_box, labels_o, analyzer, f"{iw}x{ih}",
                         )
                         print(f"[studio] {ekey} {rk}: {warm_s}s, {vram:.0f}MiB, align={al}", flush=True)
             except Exception as exc:
