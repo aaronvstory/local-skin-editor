@@ -41,3 +41,4 @@ Thumbs.db
 nul
 *.part
 *.log
+.claude/settings.local.json
