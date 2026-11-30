@@ -650,8 +650,10 @@ async def local_expand(req: ExpandReq) -> Dict[str, Any]:
     return await asyncio.to_thread(_run_expand_sync, req, job_id)
 
 
-# Serve built React studio UI if present.
+# Serve built React studio UI if present (supports both repo web/dist and packaged resources/web).
 WEB_DIST = ROOT_DIR / "web" / "dist"
+if not (WEB_DIST / "index.html").is_file() and (ROOT_DIR / "web" / "index.html").is_file():
+    WEB_DIST = ROOT_DIR / "web"
 if (WEB_DIST / "assets").is_dir():
     app.mount("/assets", StaticFiles(directory=str(WEB_DIST / "assets")), name="assets")
 

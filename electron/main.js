@@ -9,6 +9,7 @@ const http = require("http");
 const net = require("net");
 const path = require("path");
 const fs = require("fs");
+const os = require("os");
 
 const ROOT = path.resolve(__dirname, "..");
 const HOST = "127.0.0.1";
@@ -38,6 +39,26 @@ function candidateRoots() {
       roots.push(process.resourcesPath);
     }
   }
+  const home = os.homedir();
+  const standard =
+    process.platform === "win32"
+      ? [
+          "C:\\claude\\local-enhancor",
+          "F:\\claude\\local-enhancor",
+          "C:\\claude\\local-skin-editor",
+          "F:\\claude\\local-skin-editor",
+          path.join(home, "local-skin-editor"),
+          path.join(home, "local-enhancor"),
+        ]
+      : [
+          path.join(home, "claude", "local-skin-editor"),
+          path.join(home, "claude", "local-enhancor"),
+          path.join(home, "local-skin-editor"),
+          path.join(home, "local-enhancor"),
+          path.join(home, "code", "local-skin-editor"),
+          path.join(home, "code", "local-enhancor"),
+        ];
+  roots.push(...standard);
   return [...new Set(roots)];
 }
 
@@ -208,6 +229,8 @@ async function createWindow() {
   }
   if (mainWindow && !mainWindow.isDestroyed()) {
     await mainWindow.loadURL(engineUrl);
+    mainWindow.show();
+    mainWindow.focus();
   }
 }
 
