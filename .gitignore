@@ -48,3 +48,6 @@ nul
 *.part
 *.log
 .claude/settings.local.json
+
+!electron/assets/icon.png
+!web/public/favicon.png
