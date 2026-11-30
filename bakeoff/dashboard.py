@@ -71,6 +71,47 @@ ENGINES: List[Dict[str, Any]] = [
 
 _PROGRESS_RE = re.compile(r"^\[progress\]\s+(\S+)\s+(\d+)/(\d+)\s+(\S+)\s+(\S+)")
 _FETCH_RE = re.compile(r"Fetching\s+(\d+)\s+files:\s+(\d+)%\|.*?\|\s*(\d+)/(\d+)")
+_XET_BYTES_RE = re.compile(r"observed bytes sent so far\s*=\s*(\d+)")
+_TQDM_FILE_RE = re.compile(r"([A-Za-z0-9._-]+\.(?:safetensors|gguf|bin|onnx)):\s*(\d+)%\|.*?\|\s*([^|\r\n]+)")
+
+
+def _read_xet_bytes_for_pid(pid: Optional[int]) -> int:
+    """Read live downloaded bytes from hf_xet's JSON log for *pid*."""
+    if not pid or not HF_XET_DIR.is_dir():
+        return 0
+    logs_dir = HF_XET_DIR / "logs"
+    if not logs_dir.is_dir():
+        return 0
+    matches = sorted(logs_dir.glob(f"xet_*_{pid}.log"), key=lambda p: p.stat().st_mtime)
+    if not matches:
+        return 0
+    log_path = matches[-1]
+    try:
+        size = log_path.stat().st_size
+        with open(log_path, "rb") as fh:
+            fh.seek(max(0, size - 65536))
+            tail = fh.read().decode("utf-8", errors="replace")
+        hits = _XET_BYTES_RE.findall(tail)
+        return int(hits[-1]) if hits else 0
+    except OSError:
+        return 0
+
+
+def _iter_stream_lines(stream):
+    """Yield lines split on BOTH \\r and \\n so tqdm progress bars stream live."""
+    buf: List[str] = []
+    while True:
+        ch = stream.read(1)
+        if not ch:
+            if buf:
+                yield "".join(buf)
+            break
+        if ch in ("\r", "\n"):
+            if buf:
+                yield "".join(buf)
+                buf.clear()
+        else:
+            buf.append(ch)
 
 
 def _dir_bytes(path: Path) -> int:
@@ -132,8 +173,10 @@ class BakeoffController:
         self._logs: collections.deque = collections.deque(maxlen=250)
         self._stop_requested: bool = False
         self._last_f_free_bytes: Optional[int] = None
+        self._last_xet_bytes: int = 0
         self._last_speed_ts: Optional[float] = None
         self._speed_mbps: float = 0.0
+        self._active_xet_gb: float = 0.0
         self._hf_token_present: bool = bool(os.environ.get("HF_TOKEN"))
 
     def _log(self, line: str) -> None:
@@ -173,6 +216,9 @@ class BakeoffController:
                 status = "paused"
 
             cached_bytes = sum(_dir_bytes(HF_HUB_DIR / p / "blobs") for p in eng["cache_prefixes"])
+            cached_gb = round(cached_bytes / (1024**3), 2)
+            if self._active_engine == key and self._state == "running" and self._active_xet_gb > cached_gb:
+                cached_gb = round(self._active_xet_gb, 2)
             out_count = len(list(OUT_DIR.glob(f"*_{key}_*.png"))) if OUT_DIR.is_dir() else 0
             rows.append(
                 {
@@ -180,7 +226,7 @@ class BakeoffController:
                     "label": eng["label"],
                     "license": eng["license"],
                     "est_gb": eng["est_gb"],
-                    "cached_gb": round(cached_bytes / (1024**3), 2),
+                    "cached_gb": cached_gb,
                     "out_count": out_count,
                     "status": status,
                     "done": done,
@@ -196,17 +242,24 @@ class BakeoffController:
         except OSError:
             return 0.0
         with self._lock:
+            pid = self._proc.pid if self._proc is not None and self._proc.poll() is None else None
+        xet_bytes = _read_xet_bytes_for_pid(pid)
+        with self._lock:
+            self._active_xet_gb = xet_bytes / (1024**3) if xet_bytes > 0 else 0.0
             if self._last_f_free_bytes is not None and self._last_speed_ts is not None:
                 dt = now - self._last_speed_ts
                 if dt >= 1.5:
-                    delta = self._last_f_free_bytes - f_free
-                    inst = max(0.0, (delta / (1024**2)) / dt)
-                    # Smooth with exponential moving average.
+                    disk_delta = max(0, self._last_f_free_bytes - f_free)
+                    xet_delta = max(0, xet_bytes - self._last_xet_bytes) if xet_bytes >= self._last_xet_bytes else 0
+                    delta = max(disk_delta, xet_delta)
+                    inst = (delta / (1024**2)) / dt
                     self._speed_mbps = round(0.4 * inst + 0.6 * self._speed_mbps, 2)
                     self._last_f_free_bytes = f_free
+                    self._last_xet_bytes = xet_bytes
                     self._last_speed_ts = now
             else:
                 self._last_f_free_bytes = f_free
+                self._last_xet_bytes = xet_bytes
                 self._last_speed_ts = now
             return self._speed_mbps if self._state == "running" else 0.0
 
@@ -375,7 +428,7 @@ class BakeoffController:
                 with self._lock:
                     self._proc = proc
                 assert proc.stdout is not None
-                for raw in proc.stdout:
+                for raw in _iter_stream_lines(proc.stdout):
                     line = raw.strip()
                     if not line:
                         continue
@@ -391,6 +444,11 @@ class BakeoffController:
                     if m_fetch:
                         with self._lock:
                             self._fetch_detail = f"Files {m_fetch.group(3)}/{m_fetch.group(4)} ({m_fetch.group(2)}%)"
+                        continue
+                    m_file = _TQDM_FILE_RE.search(line)
+                    if m_file:
+                        with self._lock:
+                            self._fetch_detail = f"{m_file.group(1)} {m_file.group(2)}% ({m_file.group(3).strip()})"
                         continue
                     # Skip noisy diffusers float32 cast warnings.
                     if "There are modules in AutoencoderKL" in line:
