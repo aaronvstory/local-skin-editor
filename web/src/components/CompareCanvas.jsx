@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { Eye, SlidersHorizontal } from "lucide-react";
 
 export default function CompareCanvas({
   leftSrc,
@@ -6,9 +7,10 @@ export default function CompareCanvas({
   leftLabel = "BEFORE",
   rightLabel = "AFTER",
   overlayHintSrc = null,
-  aspectClass = "aspect-square max-w-[740px]",
+  toolbarLeft = null,
+  toolbarRight = null,
 }) {
-  const [mode, setMode] = useState("split"); // split | diff | overlay
+  const [mode, setMode] = useState("split"); // split | overlay | diff
   const [split, setSplit] = useState(50);
   const [gain, setGain] = useState(3.0);
   const [heatmap, setHeatmap] = useState(false);
@@ -26,7 +28,7 @@ export default function CompareCanvas({
     const r = rightImgRef.current;
     const cvs = canvasRef.current;
     if (!l || !r || !cvs || !l.complete || !r.complete || !l.naturalWidth || !r.naturalWidth) return;
-    const w = Math.min(880, l.naturalWidth);
+    const w = Math.min(900, l.naturalWidth);
     const h = Math.round(w * (l.naturalHeight / l.naturalWidth));
     cvs.width = w;
     cvs.height = h;
@@ -56,9 +58,9 @@ export default function CompareCanvas({
       if (lum > maxD) maxD = lum;
       if (heatmap) {
         const v = Math.min(255, lum * gain);
-        o[i] = Math.min(255, v * 1.6);
-        o[i + 1] = Math.min(255, Math.max(0, (v - 75) * 1.6));
-        o[i + 2] = Math.min(255, Math.max(0, 140 - Math.abs(v - 90) * 1.6));
+        o[i] = Math.min(255, v * 1.65);
+        o[i + 1] = Math.min(255, Math.max(0, (v - 70) * 1.55));
+        o[i + 2] = Math.min(255, Math.max(0, 125 - Math.abs(v - 90) * 1.5));
         o[i + 3] = 255;
       } else {
         o[i] = Math.min(255, dr * gain);
@@ -68,12 +70,12 @@ export default function CompareCanvas({
       }
     }
     ctx.putImageData(out, 0, 0);
-    setDiffStats(`Mean Δ ${(sum / (w * h)).toFixed(1)} · Max Δ ${Math.round(maxD)}`);
+    setDiffStats(`Δ ${(sum / (w * h)).toFixed(1)} · Max ${Math.round(maxD)}`);
   };
 
   useEffect(() => {
     if (mode === "diff") {
-      const t = setTimeout(renderDiff, 40);
+      const t = setTimeout(renderDiff, 35);
       return () => clearTimeout(t);
     }
   }, [mode, gain, heatmap, leftSrc, rightSrc]);
@@ -122,81 +124,12 @@ export default function CompareCanvas({
 
   const activeRight = rightSrc || leftSrc;
   const effSplit = peeking ? 100 : split;
+  const gainPct = ((gain - 1) / 7) * 100;
 
   return (
-    <div className="flex flex-col gap-3 w-full">
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#272733] bg-[#17171e] px-3 py-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {[
-            ["split", "Split Curtain"],
-            ["diff", "Difference"],
-            ["overlay", "Overlay"],
-          ].map(([k, lbl]) => (
-            <button
-              key={k}
-              onClick={() => setMode(k)}
-              className={`rounded-lg border px-2.5 py-1 text-xs font-semibold whitespace-nowrap cursor-pointer transition ${
-                mode === k
-                  ? k === "diff"
-                    ? "border-violet-400 bg-violet-600 text-white"
-                    : "border-blue-400 bg-blue-600 text-white"
-                  : "border-[#272733] bg-[#111116] text-zinc-400 hover:text-white"
-              }`}
-            >
-              {lbl}
-            </button>
-          ))}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-400">
-          {mode === "diff" && (
-            <>
-              <label className="flex items-center gap-1.5 whitespace-nowrap">
-                <span>Gain</span>
-                <b className="text-zinc-100 tabular-nums">{gain.toFixed(1)}x</b>
-                <input
-                  type="range"
-                  min="1"
-                  max="8"
-                  step="0.5"
-                  value={gain}
-                  onChange={(e) => setGain(Number(e.target.value))}
-                  className="w-24"
-                />
-              </label>
-              <label className="flex items-center gap-1 cursor-pointer whitespace-nowrap">
-                <input type="checkbox" checked={heatmap} onChange={(e) => setHeatmap(e.target.checked)} />
-                <span>Heatmap</span>
-              </label>
-              {diffStats && <span className="text-violet-300 font-semibold whitespace-nowrap">{diffStats}</span>}
-            </>
-          )}
-          {mode === "overlay" && (
-            <label className="flex items-center gap-1.5 whitespace-nowrap">
-              <span>After Opacity</span>
-              <b className="text-zinc-100 tabular-nums">{opacity}%</b>
-              <input
-                type="range"
-                min="0"
-                max="100"
-                value={opacity}
-                onChange={(e) => setOpacity(Number(e.target.value))}
-                className="w-28"
-              />
-            </label>
-          )}
-          <button
-            onMouseDown={() => setPeeking(true)}
-            onMouseUp={() => setPeeking(false)}
-            onMouseLeave={() => setPeeking(false)}
-            className="rounded-lg border border-[#3b3b4c] bg-[#1e1e28] px-2.5 py-1 text-xs font-semibold text-zinc-200 hover:bg-[#272735] whitespace-nowrap cursor-pointer"
-          >
-            Hold Space: Peek Before
-          </button>
-        </div>
-      </div>
-
-      <div className="flex items-center justify-center rounded-xl border border-[#272733] bg-[#060608] p-2.5">
+    <div className="flex h-full w-full flex-col min-h-0">
+      {/* Main Full-Bleed Darkroom Stage */}
+      <div className="relative flex flex-1 min-h-0 items-center justify-center p-5">
         <div
           ref={stageRef}
           onMouseDown={(e) => {
@@ -205,7 +138,7 @@ export default function CompareCanvas({
             const rect = stageRef.current.getBoundingClientRect();
             setSplit(Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100)));
           }}
-          className={`relative w-full ${aspectClass} overflow-hidden rounded-lg bg-[#09090c] select-none ${
+          className={`relative h-full w-full max-w-[920px] overflow-hidden rounded-lg bg-[#080807] select-none outline outline-1 -outline-offset-1 outline-white/10 shadow-[0_24px_70px_rgba(0,0,0,0.65)] ${
             mode === "split" ? "cursor-ew-resize" : "cursor-default"
           }`}
         >
@@ -242,29 +175,121 @@ export default function CompareCanvas({
             style={{ display: mode === "diff" && !peeking && !overlayHintSrc ? "block" : "none" }}
           />
 
+          {/* Precision Split Curtain */}
           {mode === "split" && !overlayHintSrc && (
             <>
               <div
-                className="absolute top-0 bottom-0 w-[2px] bg-white shadow-[0_0_10px_rgba(0,0,0,0.85)] pointer-events-none"
-                style={{ left: `${effSplit}%`, transform: "translateX(-1px)" }}
+                className="pointer-events-none absolute top-0 bottom-0 w-px bg-[#f5f1e8]/90 shadow-[0_0_12px_rgba(0,0,0,0.95)]"
+                style={{ left: `${effSplit}%` }}
               />
               <div
-                className="absolute top-1/2 flex h-10 w-10 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-white text-xs font-extrabold text-zinc-900 shadow-xl pointer-events-none"
+                className="pointer-events-none absolute top-1/2 flex h-9 w-9 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-[#f5f1e8]/60 bg-[#121211]/85 text-[11px] font-semibold tracking-tighter text-[#f5f1e8] backdrop-blur-md shadow-[0_6px_22px_rgba(0,0,0,0.75)]"
                 style={{ left: `${effSplit}%` }}
               >
-                &lt; &gt;
+                &#8249;&#8250;
               </div>
             </>
           )}
 
-          <div className="pointer-events-none absolute top-3 left-3 rounded-lg border border-white/15 bg-black/80 px-2.5 py-1 text-xs font-semibold text-blue-300 backdrop-blur">
-            {overlayHintSrc ? "MASK PREVIEW" : leftLabel}
+          {/* Minimal Corner Labels */}
+          <div className="pointer-events-none absolute top-3 left-3 rounded-md border border-white/10 bg-[#0a0a09]/75 px-2.5 py-1 text-[10.5px] font-medium tracking-[0.08em] uppercase text-[#e6e1d7] backdrop-blur-md whitespace-nowrap">
+            {overlayHintSrc ? "Mask Preview" : leftLabel}
           </div>
           {!overlayHintSrc && (
-            <div className="pointer-events-none absolute top-3 right-3 rounded-lg border border-white/15 bg-black/80 px-2.5 py-1 text-xs font-semibold text-emerald-300 backdrop-blur">
+            <div className="pointer-events-none absolute top-3 right-3 rounded-md border border-[#dfa958]/30 bg-[#0a0a09]/75 px-2.5 py-1 text-[10.5px] font-medium tracking-[0.08em] uppercase text-[#dfa958] backdrop-blur-md whitespace-nowrap">
               {rightLabel}
             </div>
           )}
+        </div>
+      </div>
+
+      {/* Calibrated Floating Bottom Darkroom HUD */}
+      <div className="shrink-0 border-t border-white/[0.07] bg-[#10100f]/95 px-4 py-2">
+        <div className="mx-auto flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {toolbarLeft}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Mode Segmented Control */}
+            <div className="flex items-center rounded-lg border border-white/[0.08] bg-[#0a0a09] p-0.5">
+              {[
+                ["split", "Split"],
+                ["overlay", "Overlay"],
+                ["diff", "Diff"],
+              ].map(([k, lbl]) => (
+                <button
+                  key={k}
+                  onClick={() => setMode(k)}
+                  className={`rounded-md px-2.5 py-1 text-[11px] font-medium whitespace-nowrap cursor-pointer transition-[background-color,color] duration-150 ${
+                    mode === k
+                      ? "bg-[#242320] text-[#f5f1e8]"
+                      : "text-[#8e897f] hover:text-[#f5f1e8]"
+                  }`}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+
+            {mode === "diff" && (
+              <div className="flex items-center gap-2.5 rounded-lg border border-white/[0.08] bg-[#161614] px-2.5 py-1 text-[11px] text-[#a49f94]">
+                <SlidersHorizontal className="h-3 w-3 text-[#dfa958]" />
+                <span className="font-mono-num text-[#f5f1e8] whitespace-nowrap">{gain.toFixed(1)}x</span>
+                <input
+                  type="range"
+                  min="1"
+                  max="8"
+                  step="0.5"
+                  value={gain}
+                  onChange={(e) => setGain(Number(e.target.value))}
+                  style={{ "--pct": `${gainPct}%` }}
+                  className="studio-slider w-20"
+                />
+                <label className="flex items-center gap-1 cursor-pointer whitespace-nowrap">
+                  <input
+                    type="checkbox"
+                    checked={heatmap}
+                    onChange={(e) => setHeatmap(e.target.checked)}
+                    className="accent-[#dfa958]"
+                  />
+                  <span>Heat</span>
+                </label>
+                {diffStats && (
+                  <span className="font-mono-num text-[#dfa958] whitespace-nowrap">{diffStats}</span>
+                )}
+              </div>
+            )}
+
+            {mode === "overlay" && (
+              <div className="flex items-center gap-2 rounded-lg border border-white/[0.08] bg-[#161614] px-2.5 py-1 text-[11px] text-[#a49f94]">
+                <span className="whitespace-nowrap">Blend</span>
+                <span className="font-mono-num text-[#f5f1e8] whitespace-nowrap">{opacity}%</span>
+                <input
+                  type="range"
+                  min="0"
+                  max="100"
+                  value={opacity}
+                  onChange={(e) => setOpacity(Number(e.target.value))}
+                  style={{ "--pct": `${opacity}%` }}
+                  className="studio-slider w-24"
+                />
+              </div>
+            )}
+
+            <button
+              onMouseDown={() => setPeeking(true)}
+              onMouseUp={() => setPeeking(false)}
+              onMouseLeave={() => setPeeking(false)}
+              className="flex items-center gap-1.5 rounded-lg border border-white/[0.09] bg-[#171715] px-2.5 py-1 text-[11px] font-medium text-[#d8d3c8] hover:bg-[#21201d] enabled:active:scale-[0.96] whitespace-nowrap cursor-pointer transition-[background-color,transform] duration-150"
+              title="Hold Spacebar to peek original"
+            >
+              <Eye className="h-3.5 w-3.5 text-[#a49f94]" />
+              <span>Peek</span>
+            </button>
+
+            {toolbarRight}
+          </div>
         </div>
       </div>
     </div>

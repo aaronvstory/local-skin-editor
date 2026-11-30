@@ -1,58 +1,113 @@
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <title>Local Skin Editor · Starting</title>
-    <style>
-      body {
-        margin: 0;
-        height: 100vh;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        background: #09090c;
-        color: #f4f4f6;
-        font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
-      }
-      .card {
-        max-width: 480px;
-        background: #111116;
-        border: 1px solid #272733;
-        border-radius: 16px;
-        padding: 28px;
-        text-align: center;
-      }
-      h1 { margin: 0 0 10px; font-size: 18px; }
-      p { margin: 0; font-size: 13px; color: #a1a1b0; line-height: 1.5; }
-      code {
-        display: block;
-        margin-top: 14px;
-        padding: 10px;
-        border-radius: 8px;
-        background: #09090c;
-        border: 1px solid #272733;
-        color: #93c5fd;
-        font-size: 11.5px;
-        text-align: left;
-      }
-    </style>
-  </head>
-  <body>
-    <div class="card">
-      <h1 id="title">Starting Local GPU Engine...</h1>
-      <p id="body">Zero VRAM is used until you click Generate.</p>
-      <code id="cmd" style="display:none"></code>
+<head>
+  <meta charset="utf-8" />
+  <title>Local Skin Studio</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: radial-gradient(ellipse 65% 55% at 50% 45%, rgba(223, 169, 88, 0.07) 0%, #0a0a09 65%);
+      color: #f5f1e8;
+      font-family: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      display: grid;
+      place-items: center;
+      padding: 28px;
+    }
+    .shell {
+      max-width: 520px;
+      width: 100%;
+      text-align: center;
+      background: #121211;
+      border: 1px solid rgba(255, 250, 240, 0.09);
+      border-radius: 18px;
+      padding: 36px 32px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+    }
+    .emblem {
+      width: 52px;
+      height: 52px;
+      margin: 0 auto 18px;
+      display: grid;
+      place-items: center;
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 20px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+    p {
+      margin: 0 0 18px;
+      color: #a49f94;
+      font-size: 13px;
+      line-height: 1.55;
+    }
+    pre {
+      margin: 14px 0 0;
+      background: #0a0a09;
+      border: 1px solid rgba(255, 250, 240, 0.08);
+      border-radius: 10px;
+      padding: 12px 14px;
+      color: #dfa958;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11.5px;
+      text-align: left;
+      overflow-x: auto;
+    }
+    .bar {
+      width: 180px;
+      height: 2px;
+      margin: 18px auto 0;
+      background: rgba(255, 250, 240, 0.1);
+      border-radius: 999px;
+      overflow: hidden;
+      position: relative;
+    }
+    .bar::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      width: 45%;
+      background: #dfa958;
+      border-radius: 999px;
+      animation: slide 1.1s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+    }
+    @keyframes slide {
+      0% { transform: translateX(-110%); }
+      100% { transform: translateX(250%); }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell" id="card">
+    <div class="emblem">
+      <svg width="48" height="48" viewBox="0 0 48 48" fill="none">
+        <path d="M22 6 A18 18 0 1 0 22 42" stroke="#f5f1e8" stroke-width="3.6" stroke-linecap="butt"/>
+        <path d="M26 6 A18 18 0 1 1 26 42" stroke="#dfa958" stroke-width="3.6" stroke-linecap="butt"/>
+        <line x1="24" y1="4" x2="24" y2="44" stroke="#f5f1e8" stroke-width="1.2" opacity="0.85"/>
+        <circle cx="24" cy="24" r="5" fill="#121211" stroke="#dfa958" stroke-width="2"/>
+        <circle cx="24" cy="24" r="2" fill="#f5f1e8"/>
+      </svg>
     </div>
-    <script>
-      const q = new URLSearchParams(window.location.search);
-      if (q.get("booting") !== "1") {
-        document.getElementById("title").textContent = "Local Python Runtime Required";
-        document.getElementById("body").textContent =
-          "Create the project virtual environment beside the app so the local FLUX.2 klein 4B engine can run offline at $0.";
-        const c = document.getElementById("cmd");
-        c.style.display = "block";
-        c.textContent = "uv venv .venv && uv pip install --python .venv -r requirements.txt";
-      }
-    </script>
-  </body>
+    <h1 id="title">Starting Local Skin Studio</h1>
+    <p id="desc">Connecting to the local GPU engine on loopback. Zero VRAM loads until you generate.</p>
+    <div id="extra"></div>
+  </div>
+  <script>
+    const q = new URLSearchParams(location.search);
+    if (q.get("booting") === "1") {
+      document.getElementById("extra").innerHTML = '<div class="bar"></div>';
+    } else {
+      document.getElementById("title").textContent = "Local Python GPU runtime required";
+      document.getElementById("desc").textContent =
+        "The desktop app stays lightweight and loads weights strictly on demand. Create the local Python runtime once, then reopen Local Skin Studio:";
+      const isMac = navigator.platform.toLowerCase().includes("mac");
+      document.getElementById("extra").innerHTML = isMac
+        ? "<pre>cd ~/claude/local-skin-editor\nuv venv .venv-macos --python 3.11\nuv pip install --python .venv-macos/bin/python -r requirements.txt</pre>"
+        : "<pre>cd C:\\claude\\local-enhancor\nuv venv .venv --python 3.11\nuv pip install --python .venv\\Scripts\\python.exe -r requirements.txt</pre>";
+    }
+  </script>
+</body>
 </html>

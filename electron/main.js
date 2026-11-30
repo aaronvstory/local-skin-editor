@@ -187,13 +187,20 @@ async function createWindow() {
   process.env.LOCAL_SKIN_ENGINE_URL = engineUrl;
   process.env.LOCAL_SKIN_DESKTOP_TOKEN = sessionToken;
 
+  const iconPath = path.join(
+    __dirname,
+    "assets",
+    process.platform === "win32" ? "icon.ico" : "icon.png"
+  );
+
   mainWindow = new BrowserWindow({
-    width: 1400,
+    width: 1440,
     height: 920,
-    minWidth: 1024,
+    minWidth: 1080,
     minHeight: 700,
-    backgroundColor: "#09090c",
-    title: "Local Skin Editor",
+    backgroundColor: "#0a0a09",
+    title: "Local Skin Studio",
+    icon: fs.existsSync(iconPath) ? iconPath : undefined,
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),

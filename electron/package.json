@@ -25,6 +25,8 @@
       "main.js",
       "preload.js",
       "setup.html",
+      "assets/icon.ico",
+      "assets/icon.png",
       "package.json"
     ],
     "extraResources": [
@@ -39,6 +41,7 @@
       }
     ],
     "win": {
+      "icon": "assets/icon.ico",
       "target": [
         { "target": "nsis", "arch": ["x64"] },
         { "target": "portable", "arch": ["x64"] }
@@ -46,12 +49,16 @@
     },
     "nsis": {
       "oneClick": false,
-      "allowToChangeInstallationDirectory": true
+      "allowToChangeInstallationDirectory": true,
+      "installerIcon": "assets/icon.ico",
+      "uninstallerIcon": "assets/icon.ico",
+      "installerHeaderIcon": "assets/icon.ico"
     },
     "portable": {
       "unpackDirName": "LocalSkinEditorRuntime"
     },
     "mac": {
+      "icon": "assets/icon.png",
       "category": "public.app-category.photography",
       "hardenedRuntime": false,
       "target": [

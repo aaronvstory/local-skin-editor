@@ -1,17 +1,136 @@
 @import "tailwindcss";
 
+:root {
+  --bg-void: #0a0a09;
+  --bg-chrome: #121211;
+  --bg-elevated: #191917;
+  --bg-hover: #22211f;
+  --hairline: rgba(255, 250, 240, 0.08);
+  --hairline-strong: rgba(255, 250, 240, 0.16);
+  --ink-primary: #f5f1e8;
+  --ink-secondary: #a49f94;
+  --ink-muted: #6b675f;
+  --accent-amber: #dfa958;
+  --accent-ivory: #f5f1e8;
+  --status-ok: #5ec28d;
+}
+
 @layer base {
   * {
     box-sizing: border-box;
   }
-  body {
+
+  html,
+  body,
+  #root {
+    height: 100%;
     margin: 0;
-    font-family: "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
-    background: #09090c;
-    color: #f4f4f6;
+    background: var(--bg-void);
+    color: var(--ink-primary);
+    font-family: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
 }
 
-input[type="range"] {
-  accent-color: #3b82f6;
+.font-editorial {
+  font-family: "Instrument Serif", Georgia, "Times New Roman", serif;
+}
+
+.font-mono-num {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Calibrated darkroom backdrop: warm-neutral radial falloff, zero color cast */
+.darkroom-stage {
+  background:
+    radial-gradient(ellipse 68% 58% at 50% 46%, rgba(255, 248, 236, 0.035) 0%, rgba(10, 10, 9, 0) 70%),
+    linear-gradient(180deg, #0b0b0a 0%, #080807 100%);
+}
+
+/* Subtle photographic micro-dot matrix only in empty canvas state */
+.darkroom-grid {
+  background-image: radial-gradient(rgba(255, 250, 240, 0.075) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+/* Precision studio slider: 2px warm amber filled track + machined alabaster thumb */
+.studio-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 20px;
+  background: transparent;
+  cursor: pointer;
+  margin: 0;
+}
+
+.studio-slider:focus {
+  outline: none;
+}
+
+.studio-slider::-webkit-slider-runnable-track {
+  height: 2px;
+  border-radius: 9999px;
+  background: linear-gradient(
+    to right,
+    var(--accent-amber) 0%,
+    var(--accent-amber) var(--pct, 50%),
+    rgba(255, 250, 240, 0.14) var(--pct, 50%),
+    rgba(255, 250, 240, 0.14) 100%
+  );
+}
+
+.studio-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  margin-top: -5.5px;
+  border-radius: 9999px;
+  background: #f5f1e8;
+  border: 1.5px solid #0a0a09;
+  box-shadow: 0 0 0 1px rgba(255, 250, 240, 0.35), 0 2px 6px rgba(0, 0, 0, 0.65);
+  transition: transform 140ms cubic-bezier(0.2, 0, 0, 1), background-color 140ms ease;
+}
+
+@media (hover: hover) {
+  .studio-slider:hover::-webkit-slider-thumb {
+    transform: scale(1.12);
+    background: #ffffff;
+  }
+}
+
+.studio-slider:active::-webkit-slider-thumb {
+  transform: scale(0.96);
+  background: var(--accent-amber);
+}
+
+/* Subtle darkroom scrollbar */
+.studio-scroll {
+  overscroll-behavior: contain;
+}
+.studio-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.studio-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.studio-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 250, 240, 0.12);
+  border-radius: 9999px;
+}
+.studio-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 250, 240, 0.22);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
