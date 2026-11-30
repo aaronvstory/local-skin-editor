@@ -328,7 +328,73 @@ def render_showcase_html(
   }}
   .stage.portrait {{ aspect-ratio:9/16; width:min(450px, 100%); }}
   .stage img {{ position:absolute; inset:0; width:100%; height:100%; object-fit:contain; pointer-events:none; }}
+  #diffCanvas {{ position:absolute; inset:0; width:100%; height:100%; display:none; pointer-events:none; }}
   #rightWrap {{ position:absolute; inset:0; overflow:hidden; clip-path:inset(0 0 0 50%); }}
+  .stage.mode-diff #rightWrap, .stage.mode-diff #divider, .stage.mode-diff #knob, .stage.mode-diff .hint {{ display:none; }}
+  .stage.mode-diff #diffCanvas {{ display:block; }}
+  .stage.mode-diff {{ cursor:default; }}
+  .stage.mode-overlay #rightWrap {{ clip-path:none !important; }}
+  .stage.mode-overlay #divider, .stage.mode-overlay #knob, .stage.mode-overlay .hint {{ display:none; }}
+  .stage.mode-overlay {{ cursor:default; }}
+  .mode-bar {{
+    display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px;
+    background:var(--card); border:1px solid var(--border); border-radius:10px; padding:8px 10px;
+  }}
+  .mode-pills {{ display:flex; flex-wrap:wrap; gap:6px; align-items:center; }}
+  .mode-pills button {{
+    background:var(--surface); color:var(--dim); border:1px solid var(--border);
+    border-radius:7px; padding:6px 10px; font-size:12px; font-weight:600; cursor:pointer; white-space:nowrap;
+  }}
+  .mode-pills button.active {{ background:var(--blue); color:#fff; border-color:var(--blue-hi); }}
+  .mode-pills button.diff-active {{ background:#7c3aed; color:#fff; border-color:#a78bfa; }}
+  .mode-extra {{ display:flex; flex-wrap:wrap; align-items:center; gap:10px; font-size:12px; color:var(--dim); }}
+  .mode-extra input[type=range] {{ width:110px; }}
+  .mode-extra b {{ color:var(--text); font-variant-numeric:tabular-nums; }}
+  .gpu-pill {{
+    display:inline-flex; align-items:center; gap:6px; cursor:pointer;
+    font-size:12px; font-weight:600; padding:5px 11px; border-radius:99px;
+    background:var(--card); border:1px solid var(--border); color:var(--dim); white-space:nowrap;
+  }}
+  .gpu-pill.online {{ background:var(--green-bg); border-color:#166534; color:#86efac; }}
+  .gpu-dot {{ width:8px; height:8px; border-radius:50%; background:#717182; }}
+  .gpu-pill.online .gpu-dot {{ background:#22c55e; box-shadow:0 0 8px #22c55e; }}
+  .bridge-drawer {{
+    display:none; background:var(--surface); border:1px solid var(--border-hi); border-radius:14px;
+    padding:16px; margin-bottom:18px;
+  }}
+  .bridge-drawer.open {{ display:block; }}
+  .bridge-grid {{ display:grid; grid-template-columns:1.1fr 1fr; gap:16px; align-items:start; }}
+  @media (max-width: 960px) {{ .bridge-grid {{ grid-template-columns:1fr; }} }}
+  .bridge-box {{ background:var(--card); border:1px solid var(--border); border-radius:10px; padding:12px; display:flex; flex-direction:column; gap:10px; }}
+  .dropzone {{
+    border:1.5px dashed var(--border-hi); border-radius:10px; padding:12px;
+    text-align:center; font-size:12px; color:var(--dim); cursor:pointer; background:#0d0d12;
+  }}
+  .dropzone:hover, .dropzone.over {{ border-color:var(--blue-hi); color:#fff; background:#12172a; }}
+  .row-inline {{ display:flex; flex-wrap:wrap; gap:8px; align-items:center; }}
+  .row-inline input[type=text], .row-inline select {{
+    background:#0d0d12; color:var(--text); border:1px solid var(--border);
+    border-radius:7px; padding:6px 9px; font-size:12px;
+  }}
+  .btn-pri {{
+    background:var(--blue); color:#fff; border:1px solid var(--blue-hi);
+    border-radius:8px; padding:7px 13px; font-size:12.5px; font-weight:700; cursor:pointer; white-space:nowrap;
+  }}
+  .btn-pri:disabled {{ opacity:0.45; cursor:not-allowed; }}
+  .btn-sec {{
+    background:var(--card-hi); color:var(--text); border:1px solid var(--border-hi);
+    border-radius:8px; padding:6px 10px; font-size:12px; font-weight:600; cursor:pointer; white-space:nowrap;
+  }}
+  .prog-track {{ height:7px; border-radius:99px; background:#0d0d12; border:1px solid var(--border); overflow:hidden; }}
+  .prog-fill {{ height:100%; width:0%; background:linear-gradient(90deg, #2563eb, #22c55e); transition:width 0.2s; }}
+  .nudge-row {{ display:none; flex-wrap:wrap; gap:8px; align-items:center; font-size:11.5px; color:var(--dim); background:#0d0d12; border:1px solid var(--border); border-radius:8px; padding:7px 10px; }}
+  .nudge-row.show {{ display:flex; }}
+  .nudge-row input[type=number] {{ width:58px; background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:5px; padding:3px 5px; font-size:11.5px; }}
+  .code-snip {{
+    font-family:Consolas, monospace; font-size:11px; color:#cbd5e1;
+    background:#09090c; border:1px solid var(--border); border-radius:7px; padding:8px 10px;
+    white-space:pre-wrap; word-break:break-all;
+  }}
   #divider {{
     position:absolute; top:0; bottom:0; left:50%; width:2px;
     background:#fff; box-shadow:0 0 10px rgba(0,0,0,0.85);
@@ -456,14 +522,76 @@ def render_showcase_html(
 <div class="topbar">
   <div class="brand"><span class="dot"></span> Local Skin Editor · 4-Model Showcase</div>
   <div class="nav-links">
-    <a href="#sliderSec">Live Slider</a>
+    <a href="#sliderSec">Live Compare</a>
     <a href="#specsSec">Models &amp; Hardware ETA</a>
-    <a href="#gallerySec">All {total_count} Outputs</a>
-    <span class="pill-meta">100% Local GPU ($0) · Source {html.escape(source_dims)}</span>
+    <a href="#gallerySec">All Outputs</a>
+    <button class="gpu-pill" id="gpuPill" onclick="toggleBridgeDrawer()"><span class="gpu-dot"></span><span id="gpuPillTxt">Upload / Local RTX GPU</span></button>
+    <span class="pill-meta">100% Local ($0) · {html.escape(source_dims)}</span>
   </div>
 </div>
 
 <div class="wrap">
+  <div class="bridge-drawer" id="bridgeDrawer">
+    <div class="bridge-grid">
+      <div class="bridge-box">
+        <div class="sec-title" style="margin:0;">Upload Your Own Images to Compare (100% In-Browser · Zero Cloud)</div>
+        <div class="dropzone" id="customDrop" onclick="document.getElementById('customFileIn').click()">
+          Drop any PNG / JPG / WebP here or click to upload · Compare against preloaded models or another upload
+          <input id="customFileIn" type="file" accept="image/*" multiple style="display:none" onchange="handleCustomFiles(this.files)"/>
+        </div>
+        <div class="row-inline">
+          <span style="font-size:12px;color:var(--dim);">Load upload into:</span>
+          <select id="uploadTarget">
+            <option value="right">RIGHT Side (Inspect / Diff)</option>
+            <option value="left">LEFT Side (Baseline)</option>
+            <option value="both">LEFT = 1st file, RIGHT = 2nd file</option>
+          </select>
+          <button class="btn-sec" id="autoAlignBtn" onclick="autoAlignViaBridge()" title="Uses local GPU bridge 5-point landmarks + ECC">Auto-Align RIGHT to LEFT</button>
+        </div>
+        <div style="font-size:11.5px;color:var(--muted);">
+          Tip: Upload any image, click <b>Difference Blend</b>, and dial Gain up to 8x to inspect every pore delta.
+        </div>
+      </div>
+
+      <div class="bridge-box">
+        <div class="row-inline" style="justify-content:space-between;">
+          <div class="sec-title" style="margin:0;">Local RTX GPU Bridge (WebSocket · $0 Local Run)</div>
+          <span id="bridgeBadge" class="badge b-dim">Offline</span>
+        </div>
+        <div class="row-inline">
+          <input id="bridgeUrl" type="text" value="http://127.0.0.1:8742" style="flex:1;min-width:170px;" aria-label="Local Bridge URL"/>
+          <button class="btn-sec" onclick="connectBridge()">Reconnect</button>
+          <button class="btn-sec" id="unloadBtn" onclick="unloadBridgeVram()" disabled>Unload VRAM</button>
+        </div>
+        <div class="row-inline">
+          <select id="gpuEngine">
+            <option value="flux2_klein">FLUX.2 klein 4B (~9s · Best Pores)</option>
+            <option value="flux1_dev_realskin">FLUX.1-dev + RealSkin v2 (~23s)</option>
+            <option value="realvisxl">RealVisXL V5.0 (~8s)</option>
+            <option value="z_image_turbo">Z-Image Turbo 8-bit (~16s)</option>
+          </select>
+          <select id="gpuMode">
+            <option value="standard">Standard (Identity)</option>
+            <option value="heavy">Heavy (Stronger)</option>
+          </select>
+          <label style="font-size:12px;color:var(--dim);">Realism <b id="gpuRealLbl">1.3</b>
+            <input id="gpuReal" type="range" min="0.5" max="3.0" step="0.1" value="1.3" style="width:78px;" oninput="document.getElementById('gpuRealLbl').textContent=this.value"/>
+          </label>
+        </div>
+        <div class="row-inline">
+          <button class="btn-pri" id="gpuRunBtn" onclick="runOnLocalGpu()" disabled>Generate from Current LEFT ($0)</button>
+          <label id="liveTexWrap" style="display:none;font-size:12px;color:var(--dim);">Live Texture (~270ms) <b id="liveTexLbl">0.37</b>
+            <input id="liveTexRange" type="range" min="0.0" max="1.0" step="0.02" value="0.37" style="width:92px;" onchange="recompositeLiveTexture(Number(this.value))" oninput="document.getElementById('liveTexLbl').textContent=Number(this.value).toFixed(2)"/>
+          </label>
+        </div>
+        <div class="prog-track"><div class="prog-fill" id="gpuProgFill"></div></div>
+        <div id="gpuStatusTxt" style="font-size:11.5px;color:var(--dim);">Run local bridge on any RTX 4090 / 4080 laptop to generate live from this page:</div>
+        <div class="code-snip">git clone https://github.com/aaronvstory/local-skin-editor.git &amp;&amp; cd local-skin-editor
+launch_bridge.bat   (listens on http://127.0.0.1:8742 + ws://127.0.0.1:8742/v1/ws)</div>
+      </div>
+    </div>
+  </div>
+
   <section id="sliderSec" class="studio">
     <div class="panel">
       <div>
@@ -511,7 +639,7 @@ def render_showcase_html(
           <button onclick="setSplit(100)">All Left</button>
           <button onclick="swapSides()">Swap L/R</button>
         </div>
-        <div class="kbd-hint" style="white-space:nowrap;">Keys: <code>&larr;</code> <code>&rarr;</code> · <code>Space</code> peek · <code>1</code>-<code>5</code> zoom</div>
+        <div class="kbd-hint" style="white-space:nowrap;">Keys: <code>&larr;</code> <code>&rarr;</code> · <code>Space</code> peek · <code>D</code> diff · <code>1</code>-<code>5</code> zoom</div>
       </div>
     </div>
 
@@ -523,15 +651,45 @@ def render_showcase_html(
         </div>
         <div class="seg" style="flex:0 0 auto;">
           <button id="blinkBtn" onmousedown="peekLeft(true)" onmouseup="peekLeft(false)" onmouseleave="peekLeft(false)" ontouchstart="peekLeft(true)" ontouchend="peekLeft(false)">Hold to Peek Left</button>
-          <button onclick="swapSides()">Swap Left / Right</button>
-          <button onclick="setSplit(50)">Center 50%</button>
+          <button onclick="swapSides()">Swap L/R</button>
+          <button onclick="toggleBridgeDrawer()">+ Upload / Local GPU</button>
         </div>
+      </div>
+
+      <div class="mode-bar">
+        <div class="mode-pills" id="compareModePills">
+          <button class="active" data-cmode="split" onclick="setCompareMode('split')">Split Curtain</button>
+          <button data-cmode="diff" onclick="setCompareMode('diff')">Difference Blend</button>
+          <button data-cmode="overlay" onclick="setCompareMode('overlay')">Overlay Blend</button>
+          <button onclick="quickEnhancorDiff()" title="Set LEFT=Enhancor enhancor-image.jpg, RIGHT=FLUX.2 klein 4B, Mode=Difference">Diff: Enhancor vs FLUX.2</button>
+        </div>
+        <div class="mode-extra" id="diffControls" style="display:none;">
+          <label>Gain <b id="diffGainLbl">3.0x</b>
+            <input id="diffGain" type="range" min="1" max="8" step="0.5" value="3" oninput="onDiffControl()"/>
+          </label>
+          <label style="cursor:pointer;"><input id="diffHeat" type="checkbox" onchange="onDiffControl()"/> Heatmap</label>
+          <span id="diffStats" style="color:#c4b5fd;font-weight:600;white-space:nowrap;"></span>
+        </div>
+        <div class="mode-extra" id="overlayControls" style="display:none;">
+          <label>RIGHT Opacity <b id="ovPctLbl">50%</b>
+            <input id="ovRange" type="range" min="0" max="100" step="1" value="50" oninput="setOverlayOpacity(Number(this.value))"/>
+          </label>
+        </div>
+      </div>
+
+      <div class="nudge-row" id="nudgeRow">
+        <span>Custom RIGHT Align Nudge:</span>
+        <label>X <input id="nudgeX" type="number" value="0" step="1" oninput="applyNudge()"/>px</label>
+        <label>Y <input id="nudgeY" type="number" value="0" step="1" oninput="applyNudge()"/>px</label>
+        <label>Scale <input id="nudgeS" type="number" value="100" step="0.5" min="50" max="150" oninput="applyNudge()"/>%</label>
+        <button class="btn-sec" onclick="resetNudge()">Reset</button>
       </div>
 
       <div class="stage-wrap">
         <div class="stage" id="stage">
           <img id="imgLeft" alt="Before"/>
           <div id="rightWrap"><img id="imgRight" alt="After"/></div>
+          <canvas id="diffCanvas"></canvas>
           <div id="divider"></div>
           <div id="knob">&lt; &gt;</div>
           <div class="pill left" id="pillLeft">LEFT</div>
@@ -621,14 +779,31 @@ let viewKey = "face_uri";
 let splitPct = 50;
 let savedSplitBeforePeek = 50;
 let galleryFilter = "all";
+let compareMode = "split"; // "split" | "diff" | "overlay"
+let overlayOpacity = 0.5;
+let nudgeX = 0, nudgeY = 0, nudgeS = 100;
+let bridgeOnline = false;
+let bridgeWs = null;
+let activeLiveJobId = null;
+let activeLiveEntryId = null;
+let customCount = 0;
 
-const localEngines = [...new Set(ENTRIES.filter(e => e.group === "LOCAL").map(e => e.engine_key))];
-const officialRefs = ENTRIES.filter(e => e.group === "ENHANCOR OFFICIAL");
+function getLocalEngines() {{
+  return [...new Set(ENTRIES.filter(e => e.group === "LOCAL").map(e => e.engine_key))];
+}}
+function getOfficialRefs() {{
+  return ENTRIES.filter(e => e.group === "ENHANCOR OFFICIAL");
+}}
+function getCustomUploads() {{
+  return ENTRIES.filter(e => e.group === "CUSTOM UPLOAD");
+}}
 
-if (localEngines.length > 0) {{
-  rightModelKey = localEngines[0];
-}} else if (officialRefs.length > 0) {{
-  rightExactId = officialRefs[0].id;
+const initLocals = getLocalEngines();
+const initRefs = getOfficialRefs();
+if (initLocals.length > 0) {{
+  rightModelKey = initLocals[0];
+}} else if (initRefs.length > 0) {{
+  rightExactId = initRefs[0].id;
 }} else {{
   rightExactId = "original";
 }}
@@ -642,7 +817,7 @@ function resolveRight() {{
 
 function setSplit(pct) {{
   splitPct = Math.max(0, Math.min(100, pct));
-  document.getElementById("rightWrap").style.clipPath = `inset(0 0 0 ${{splitPct}}%)`;
+  document.getElementById("rightWrap").style.clipPath = compareMode === "split" ? `inset(0 0 0 ${{splitPct}}%)` : "none";
   document.getElementById("divider").style.left = `${{splitPct}}%`;
   document.getElementById("knob").style.left = `${{splitPct}}%`;
   document.getElementById("splitRange").value = Math.round(splitPct);
@@ -650,6 +825,14 @@ function setSplit(pct) {{
 }}
 
 function peekLeft(active) {{
+  if (compareMode === "diff") {{
+    document.getElementById("diffCanvas").style.display = active ? "none" : "block";
+    return;
+  }}
+  if (compareMode === "overlay") {{
+    document.getElementById("rightWrap").style.opacity = active ? "0" : String(overlayOpacity);
+    return;
+  }}
   if (active) {{
     savedSplitBeforePeek = splitPct;
     setSplit(100);
@@ -658,22 +841,400 @@ function peekLeft(active) {{
   }}
 }}
 
+function setCompareMode(m) {{
+  compareMode = m;
+  const st = document.getElementById("stage");
+  st.classList.remove("mode-diff", "mode-overlay");
+  if (m === "diff") st.classList.add("mode-diff");
+  if (m === "overlay") st.classList.add("mode-overlay");
+  document.querySelectorAll("#compareModePills button[data-cmode]").forEach(b => {{
+    b.classList.remove("active", "diff-active");
+    if (b.dataset.cmode === m) b.classList.add(m === "diff" ? "diff-active" : "active");
+  }});
+  document.getElementById("diffControls").style.display = m === "diff" ? "flex" : "none";
+  document.getElementById("overlayControls").style.display = m === "overlay" ? "flex" : "none";
+  document.getElementById("rightWrap").style.opacity = m === "overlay" ? String(overlayOpacity) : "1";
+  const r = resolveRight();
+  const rErr = r.align_err_px == null ? "custom / unmeasured" : `${{r.align_err_px}} px`;
+  document.getElementById("compareSub").textContent = `Mode: ${{m.toUpperCase()}} · RIGHT landmark residual: ${{rErr}}`;
+  setSplit(splitPct);
+  if (m === "diff") renderDifferenceCanvas();
+}}
+
+function setOverlayOpacity(pct) {{
+  overlayOpacity = Math.max(0, Math.min(100, pct)) / 100;
+  document.getElementById("ovPctLbl").textContent = `${{Math.round(overlayOpacity * 100)}}%`;
+  if (compareMode === "overlay") document.getElementById("rightWrap").style.opacity = String(overlayOpacity);
+}}
+
+function onDiffControl() {{
+  const g = Number(document.getElementById("diffGain").value);
+  document.getElementById("diffGainLbl").textContent = `${{g.toFixed(1)}}x`;
+  if (compareMode === "diff") renderDifferenceCanvas();
+}}
+
+function quickEnhancorDiff() {{
+  const pref = ENTRIES.find(e => e.id === "enhancor_enhancor-image.jpg") || getOfficialRefs()[0];
+  if (pref) leftId = pref.id;
+  rightModelKey = "flux2_klein";
+  rightExactId = null;
+  mode = "standard";
+  realism = 1.3;
+  renderSidebar();
+  renderStage();
+  setCompareMode("diff");
+}}
+
+function applyNudge() {{
+  nudgeX = Number(document.getElementById("nudgeX").value) || 0;
+  nudgeY = Number(document.getElementById("nudgeY").value) || 0;
+  nudgeS = Number(document.getElementById("nudgeS").value) || 100;
+  const rImg = document.getElementById("imgRight");
+  rImg.style.transform = (nudgeX === 0 && nudgeY === 0 && nudgeS === 100)
+    ? ""
+    : `translate(${{nudgeX}}px, ${{nudgeY}}px) scale(${{nudgeS / 100}})`;
+  if (compareMode === "diff") renderDifferenceCanvas();
+}}
+
+function resetNudge() {{
+  document.getElementById("nudgeX").value = "0";
+  document.getElementById("nudgeY").value = "0";
+  document.getElementById("nudgeS").value = "100";
+  applyNudge();
+}}
+
+function renderDifferenceCanvas() {{
+  const imgL = document.getElementById("imgLeft");
+  const imgR = document.getElementById("imgRight");
+  const cvs = document.getElementById("diffCanvas");
+  if (!imgL.complete || !imgR.complete || !imgL.naturalWidth || !imgR.naturalWidth) return;
+  const w = Math.min(880, imgL.naturalWidth);
+  const h = Math.round(w * (imgL.naturalHeight / imgL.naturalWidth));
+  cvs.width = w;
+  cvs.height = h;
+  const ctx = cvs.getContext("2d", {{ willReadFrequently: true }});
+  const c1 = document.createElement("canvas");
+  c1.width = w; c1.height = h;
+  const x1 = c1.getContext("2d");
+  x1.drawImage(imgL, 0, 0, w, h);
+  const d1 = x1.getImageData(0, 0, w, h).data;
+
+  const c2 = document.createElement("canvas");
+  c2.width = w; c2.height = h;
+  const x2 = c2.getContext("2d");
+  const sc = nudgeS / 100;
+  const dw = w * sc, dh = h * sc;
+  const dx = (w - dw) / 2 + nudgeX;
+  const dy = (h - dh) / 2 + nudgeY;
+  x2.drawImage(imgR, dx, dy, dw, dh);
+  const d2 = x2.getImageData(0, 0, w, h).data;
+
+  const out = ctx.createImageData(w, h);
+  const o = out.data;
+  const gain = Number(document.getElementById("diffGain").value) || 3;
+  const heat = document.getElementById("diffHeat").checked;
+  let sumD = 0, maxD = 0;
+  const nPx = w * h;
+  for (let i = 0; i < d1.length; i += 4) {{
+    const dr = Math.abs(d1[i] - d2[i]);
+    const dg = Math.abs(d1[i + 1] - d2[i + 1]);
+    const db = Math.abs(d1[i + 2] - d2[i + 2]);
+    const lum = (dr + dg + db) / 3;
+    sumD += lum;
+    if (lum > maxD) maxD = lum;
+    if (heat) {{
+      const v = Math.min(255, lum * gain);
+      o[i] = Math.min(255, v * 1.6);
+      o[i + 1] = Math.min(255, Math.max(0, (v - 75) * 1.6));
+      o[i + 2] = Math.min(255, Math.max(0, 140 - Math.abs(v - 90) * 1.6));
+      o[i + 3] = 255;
+    }} else {{
+      o[i] = Math.min(255, dr * gain);
+      o[i + 1] = Math.min(255, dg * gain);
+      o[i + 2] = Math.min(255, db * gain);
+      o[i + 3] = 255;
+    }}
+  }}
+  ctx.putImageData(out, 0, 0);
+  const meanD = (sumD / nPx).toFixed(1);
+  document.getElementById("diffStats").textContent = `Mean Δ ${{meanD}} · Max Δ ${{Math.round(maxD)}}`;
+}}
+
+document.getElementById("imgLeft").addEventListener("load", () => {{ if (compareMode === "diff") renderDifferenceCanvas(); }});
+document.getElementById("imgRight").addEventListener("load", () => {{ if (compareMode === "diff") renderDifferenceCanvas(); }});
+
+function toggleBridgeDrawer(forceOpen) {{
+  const el = document.getElementById("bridgeDrawer");
+  if (typeof forceOpen === "boolean") el.classList.toggle("open", forceOpen);
+  else el.classList.toggle("open");
+}}
+
+function addCustomEntry(name, dataUri, w, h, targetSide) {{
+  customCount += 1;
+  const cid = `custom_${{Date.now()}}_${{customCount}}`;
+  const shortN = name.length > 26 ? name.slice(0, 24) + ".." : name;
+  const ent = {{
+    id: cid,
+    group: "CUSTOM UPLOAD",
+    engine_key: "custom",
+    label: `Custom · ${{name}}`,
+    short_label: `Custom: ${{shortN}}`,
+    mode: "",
+    realism: 0,
+    warm_s: 0,
+    vram_mib: 0,
+    recomp_ms: 0,
+    identity_cos: null,
+    align_err_px: null,
+    native_dims: `${{w}}x${{h}}`,
+    face_uri: dataUri,
+    full_uri: dataUri,
+    cheek_uri: dataUri,
+    eye_uri: dataUri,
+    lip_uri: dataUri,
+  }};
+  ENTRIES.push(ent);
+  BY_ID[cid] = ent;
+  if (targetSide === "left") leftId = cid;
+  else rightExactId = cid;
+  renderSidebar();
+  renderStage();
+  renderGallery();
+  return ent;
+}}
+
+function handleCustomFiles(fileList) {{
+  const files = Array.from(fileList || []);
+  if (!files.length) return;
+  const tgt = document.getElementById("uploadTarget").value;
+  files.forEach((file, idx) => {{
+    const reader = new FileReader();
+    reader.onload = ev => {{
+      const uri = ev.target.result;
+      const im = new Image();
+      im.onload = () => {{
+        const side = tgt === "both" ? (idx === 0 ? "left" : "right") : tgt;
+        addCustomEntry(file.name, uri, im.naturalWidth, im.naturalHeight, side);
+      }};
+      im.src = uri;
+    }};
+    reader.readAsDataURL(file);
+  }});
+}}
+
+const dz = document.getElementById("customDrop");
+dz.addEventListener("dragover", e => {{ e.preventDefault(); dz.classList.add("over"); }});
+dz.addEventListener("dragleave", () => dz.classList.remove("over"));
+dz.addEventListener("drop", e => {{
+  e.preventDefault(); dz.classList.remove("over");
+  handleCustomFiles(e.dataTransfer.files);
+}});
+
+function getBridgeBase() {{
+  return (document.getElementById("bridgeUrl").value || "http://127.0.0.1:8742").trim().replace(/\/+$/, "");
+}}
+
+function setBridgeUi(online, text, gpuText) {{
+  bridgeOnline = online;
+  const pill = document.getElementById("gpuPill");
+  const badge = document.getElementById("bridgeBadge");
+  pill.classList.toggle("online", online);
+  document.getElementById("gpuPillTxt").textContent = online ? gpuText : "Upload / Local RTX GPU";
+  badge.textContent = online ? gpuText : "Offline";
+  badge.className = "badge " + (online ? "b-green" : "b-dim");
+  document.getElementById("gpuRunBtn").disabled = !online;
+  document.getElementById("unloadBtn").disabled = !online;
+  if (text) document.getElementById("gpuStatusTxt").textContent = text;
+}}
+
+async function connectBridge() {{
+  const base = getBridgeBase();
+  try {{
+    const res = await fetch(`${{base}}/v1/health`, {{ mode: "cors" }});
+    if (!res.ok) throw new Error(`HTTP ${{res.status}}`);
+    const data = await res.json();
+    const g = data.gpu || {{}};
+    const gTxt = g.available ? `${{g.name.replace("NVIDIA GeForce ", "")}} · $0` : "Local Bridge Ready · $0";
+    setBridgeUi(true, `Connected to ${{base}} · Loaded: ${{data.loaded_engine || "idle"}} · VRAM ${{g.vram_used_mib || 0}}/${{g.vram_total_mib || 0}} MiB`, gTxt);
+    openBridgeWs(base);
+  }} catch (_err) {{
+    setBridgeUi(false, "Bridge offline. Run launch_bridge.bat on your RTX 4090 / 4080 laptop, then click Reconnect.", "");
+  }}
+}}
+
+function openBridgeWs(base) {{
+  if (bridgeWs) {{ try {{ bridgeWs.close(); }} catch (_e) {{}} }}
+  const wsUrl = base.replace(/^http/, "ws") + "/v1/ws";
+  try {{
+    bridgeWs = new WebSocket(wsUrl);
+    bridgeWs.onmessage = ev => {{
+      try {{
+        const msg = JSON.parse(ev.data);
+        if (msg.type === "progress") {{
+          document.getElementById("gpuProgFill").style.width = `${{msg.pct || 0}}%`;
+          document.getElementById("gpuStatusTxt").textContent = `[${{msg.stage}}] ${{msg.detail}}`;
+        }}
+      }} catch (_e) {{}}
+    }};
+    bridgeWs.onclose = () => {{ bridgeWs = null; }};
+  }} catch (_e) {{}}
+}}
+
+async function runOnLocalGpu() {{
+  if (!bridgeOnline) return;
+  const l = BY_ID[leftId] || ENTRIES[0];
+  const base = getBridgeBase();
+  const engine = document.getElementById("gpuEngine").value;
+  const gMode = document.getElementById("gpuMode").value;
+  const gReal = Number(document.getElementById("gpuReal").value);
+  const gTex = Number(document.getElementById("liveTexRange").value) || 0.37;
+  document.getElementById("gpuRunBtn").disabled = true;
+  document.getElementById("gpuProgFill").style.width = "6%";
+  document.getElementById("gpuStatusTxt").textContent = "Sending image to local GPU (127.0.0.1)...";
+  try {{
+    const res = await fetch(`${{base}}/v1/enhance`, {{
+      method: "POST",
+      headers: {{ "Content-Type": "application/json" }},
+      body: JSON.stringify({{
+        image_b64: l.full_uri || l.face_uri,
+        engine,
+        mode: gMode,
+        realism: gReal,
+        texture: gTex,
+        label: l.short_label,
+      }}),
+    }});
+    if (!res.ok) {{
+      const err = await res.json().catch(() => ({{ detail: `HTTP ${{res.status}}` }}));
+      throw new Error(err.detail || `HTTP ${{res.status}}`);
+    }}
+    const d = await res.json();
+    const origId = `live_orig_${{d.job_id}}`;
+    const outId = `live_out_${{d.job_id}}`;
+    const origEnt = {{
+      id: origId, group: "CUSTOM UPLOAD", engine_key: "custom",
+      label: `Aligned Input · ${{l.short_label}}`, short_label: `Input: ${{l.short_label}}`,
+      mode: "", realism: 0, warm_s: 0, vram_mib: 0, recomp_ms: 0, identity_cos: 1.0, align_err_px: 0,
+      native_dims: d.native_dims,
+      face_uri: d.orig_face_uri, full_uri: d.orig_full_uri,
+      cheek_uri: d.orig_cheek_uri, eye_uri: d.orig_eye_uri, lip_uri: d.orig_lip_uri,
+    }};
+    const outEnt = {{
+      id: outId, group: "LOCAL", engine_key: d.engine,
+      label: `${{d.engine_label}} · Live ${{d.mode}} r=${{d.realism}}`,
+      short_label: `Live: ${{d.engine_label}}`,
+      mode: d.mode, realism: d.realism, warm_s: d.warm_s, vram_mib: d.vram_mib,
+      recomp_ms: d.recomp_ms, identity_cos: d.identity_cos, align_err_px: d.align_err_px,
+      native_dims: d.native_dims,
+      face_uri: d.face_uri, full_uri: d.full_uri,
+      cheek_uri: d.cheek_uri, eye_uri: d.eye_uri, lip_uri: d.lip_uri,
+    }};
+    ENTRIES.push(origEnt, outEnt);
+    BY_ID[origId] = origEnt;
+    BY_ID[outId] = outEnt;
+    leftId = origId;
+    rightExactId = outId;
+    activeLiveJobId = d.job_id;
+    activeLiveEntryId = outId;
+    document.getElementById("liveTexWrap").style.display = "inline-flex";
+    renderSidebar();
+    renderStage();
+    renderGallery();
+  }} catch (e) {{
+    document.getElementById("gpuStatusTxt").textContent = `Error: ${{e.message}}`;
+  }} finally {{
+    document.getElementById("gpuRunBtn").disabled = !bridgeOnline;
+  }}
+}}
+
+async function recompositeLiveTexture(tex) {{
+  if (!bridgeOnline || !activeLiveJobId || !activeLiveEntryId) return;
+  const base = getBridgeBase();
+  try {{
+    const res = await fetch(`${{base}}/v1/recomposite`, {{
+      method: "POST",
+      headers: {{ "Content-Type": "application/json" }},
+      body: JSON.stringify({{ job_id: activeLiveJobId, texture: tex }}),
+    }});
+    if (!res.ok) return;
+    const d = await res.json();
+    const ent = BY_ID[activeLiveEntryId];
+    if (ent) {{
+      ent.face_uri = d.face_uri;
+      ent.full_uri = d.full_uri;
+      ent.cheek_uri = d.cheek_uri;
+      ent.eye_uri = d.eye_uri;
+      ent.lip_uri = d.lip_uri;
+      ent.recomp_ms = d.recomp_ms;
+      document.getElementById("gpuStatusTxt").textContent = `Recomposited texture=${{tex.toFixed(2)}} in ${{d.recomp_ms}} ms (zero GPU rerun)`;
+      renderStage();
+    }}
+  }} catch (_e) {{}}
+}}
+
+async function autoAlignViaBridge() {{
+  if (!bridgeOnline) {{
+    document.getElementById("gpuStatusTxt").textContent = "Start local bridge (launch_bridge.bat) to auto-align custom images, or use the manual X/Y/Scale nudge below.";
+    document.getElementById("nudgeRow").classList.add("show");
+    return;
+  }}
+  const l = BY_ID[leftId] || ENTRIES[0];
+  const r = resolveRight();
+  const base = getBridgeBase();
+  document.getElementById("gpuStatusTxt").textContent = "Auto-aligning RIGHT to LEFT via 5-point landmarks + ECC...";
+  try {{
+    const res = await fetch(`${{base}}/v1/align-pair`, {{
+      method: "POST",
+      headers: {{ "Content-Type": "application/json" }},
+      body: JSON.stringify({{ source_b64: l.full_uri || l.face_uri, target_b64: r.full_uri || r.face_uri }}),
+    }});
+    if (!res.ok) throw new Error(`HTTP ${{res.status}}`);
+    const d = await res.json();
+    r.face_uri = d.face_uri;
+    r.full_uri = d.full_uri;
+    r.cheek_uri = d.cheek_uri;
+    r.eye_uri = d.eye_uri;
+    r.lip_uri = d.lip_uri;
+    r.align_err_px = d.align_err_px;
+    r.identity_cos = d.identity_cos;
+    resetNudge();
+    renderStage();
+    document.getElementById("gpuStatusTxt").textContent = `Auto-aligned cleanly! Landmark residual: ${{d.align_err_px}} px`;
+  }} catch (e) {{
+    document.getElementById("gpuStatusTxt").textContent = `Auto-align error: ${{e.message}}`;
+  }}
+}}
+
+async function unloadBridgeVram() {{
+  if (!bridgeOnline) return;
+  await fetch(`${{getBridgeBase()}}/v1/unload`, {{ method: "POST" }});
+  connectBridge();
+}}
+
 function renderSidebar() {{
+  const localEngines = getLocalEngines();
+  const officialRefs = getOfficialRefs();
+  const customs = getCustomUploads();
   const leftList = document.getElementById("leftList");
   const leftItems = [
     BY_ID["original"],
+    ...customs,
     ...localEngines.map(k => ENTRIES.find(e => e.group === "LOCAL" && e.engine_key === k && e.mode === mode && Math.abs(e.realism - realism) < 0.05) || ENTRIES.find(e => e.engine_key === k)),
     ...officialRefs
   ].filter(Boolean);
 
   leftList.innerHTML = leftItems.map(e => {{
     const active = e.id === leftId ? "active-left" : "";
-    const tag = e.group === "ORIGINAL" ? "ORIGINAL" : (e.group === "ENHANCOR OFFICIAL" ? "PAID REF" : "LOCAL $0");
+    const tag = e.group === "ORIGINAL" ? "ORIGINAL" : (e.group === "ENHANCOR OFFICIAL" ? "PAID REF" : (e.group === "CUSTOM UPLOAD" ? "CUSTOM" : "LOCAL $0"));
     return `<button class="pick-btn ${{active}}" onclick="pickLeft('${{e.id}}')"><span>${{e.short_label}}</span><span class="tag-mini">${{tag}}</span></button>`;
   }}).join("");
 
   const rightList = document.getElementById("rightList");
   const rightBtns = [];
+  for (const c of customs) {{
+    const active = (rightExactId === c.id) ? "active-ref" : "";
+    rightBtns.push(`<button class="pick-btn ${{active}}" onclick="pickRightExact('${{c.id}}')"><span>${{c.short_label}}</span><span class="tag-mini">CUSTOM</span></button>`);
+  }}
   for (const k of localEngines) {{
     const sample = ENTRIES.find(e => e.group === "LOCAL" && e.engine_key === k && e.mode === mode && Math.abs(e.realism - realism) < 0.05) || ENTRIES.find(e => e.engine_key === k);
     const active = (!rightExactId && rightModelKey === k) ? "active-right" : "";
@@ -689,24 +1250,26 @@ function renderSidebar() {{
 function renderStage() {{
   const l = BY_ID[leftId] || ENTRIES[0];
   const r = resolveRight();
-  document.getElementById("imgLeft").src = l[viewKey];
-  document.getElementById("imgRight").src = r[viewKey];
+  document.getElementById("imgLeft").src = l[viewKey] || l.face_uri;
+  document.getElementById("imgRight").src = r[viewKey] || r.face_uri;
   document.getElementById("pillLeft").textContent = `LEFT · ${{l.label}}`;
   document.getElementById("pillRight").textContent = `RIGHT · ${{r.label}}`;
   document.getElementById("compareTitle").textContent = `${{l.short_label}}  vs  ${{r.label}}`;
-  const rErr = r.align_err_px == null ? "n/a" : `${{r.align_err_px}} px`;
-  document.getElementById("compareSub").textContent = `Aligned to source.jpg · RIGHT landmark residual: ${{rErr}}`;
+  const rErr = r.align_err_px == null ? "custom / unmeasured" : `${{r.align_err_px}} px`;
+  document.getElementById("compareSub").textContent = `Mode: ${{compareMode.toUpperCase()}} · RIGHT landmark residual: ${{rErr}}`;
+  document.getElementById("nudgeRow").classList.toggle("show", r.group === "CUSTOM UPLOAD" || l.group === "CUSTOM UPLOAD");
 
   const simPct = v => v == null ? "n/a" : `${{(v * 100).toFixed(1)}}%`;
   const isLocal = r.group === "LOCAL";
   document.getElementById("metricsRow").innerHTML = `
-    <div class="mcard"><div class="k">Cost per Image</div><div class="v ${{isLocal ? 'v-good' : ''}}">${{isLocal ? "$0 (Local GPU)" : (r.group === "ORIGINAL" ? "$0 Baseline" : "Paid Credits")}}</div></div>
-    <div class="mcard"><div class="k">RTX 4090 Speed</div><div class="v v-blue">${{r.warm_s > 0 ? r.warm_s + " s" : "Cloud / Ref"}}</div></div>
+    <div class="mcard"><div class="k">Cost per Image</div><div class="v ${{isLocal ? 'v-good' : ''}}">${{isLocal ? "$0 (Local GPU)" : (r.group === "ENHANCOR OFFICIAL" ? "Paid Credits" : "$0 Local/Upload")}}</div></div>
+    <div class="mcard"><div class="k">RTX 4090 Speed</div><div class="v v-blue">${{r.warm_s > 0 ? r.warm_s + " s" : "Ref / Upload"}}</div></div>
     <div class="mcard"><div class="k">Peak VRAM</div><div class="v">${{r.vram_mib > 0 ? (r.vram_mib/1024).toFixed(1) + " GB" : "n/a"}}</div></div>
     <div class="mcard"><div class="k">Identity Match</div><div class="v ${{r.identity_cos >= 0.92 ? 'v-good' : ''}}">${{simPct(r.identity_cos)}}</div></div>
     <div class="mcard"><div class="k">Alignment Residual</div><div class="v">${{rErr}}</div></div>
     <div class="mcard"><div class="k">Native Resolution</div><div class="v">${{r.native_dims}}</div></div>
   `;
+  if (compareMode === "diff") setTimeout(renderDifferenceCanvas, 30);
 }}
 
 function matchesFilter(e) {{
@@ -729,7 +1292,7 @@ function setFilter(f, btn) {{
 function renderGallery() {{
   const gal = document.getElementById("gallery");
   gal.innerHTML = ENTRIES.filter(matchesFilter).map(e => {{
-    const cls = e.group === "ORIGINAL" ? "gcard orig" : (e.group === "ENHANCOR OFFICIAL" ? "gcard ref" : "gcard local");
+    const cls = e.group === "ORIGINAL" ? "gcard orig" : (e.group === "ENHANCOR OFFICIAL" || e.group === "CUSTOM UPLOAD" ? "gcard ref" : "gcard local");
     const sim = e.identity_cos == null ? "n/a" : `${{(e.identity_cos * 100).toFixed(1)}}%`;
     const speed = e.warm_s > 0 ? `${{e.warm_s}}s · ${{(e.vram_mib/1024).toFixed(1)}}GB · $0` : e.group;
     return `<div class="${{cls}}">
@@ -782,14 +1345,15 @@ function swapSides() {{
 const stage = document.getElementById("stage");
 let dragging = false;
 function updateFromEvent(e) {{
+  if (compareMode !== "split") return;
   const rect = stage.getBoundingClientRect();
   const clientX = e.touches ? e.touches[0].clientX : e.clientX;
   setSplit(((clientX - rect.left) / rect.width) * 100);
 }}
-stage.addEventListener("mousedown", e => {{ dragging = true; updateFromEvent(e); }});
+stage.addEventListener("mousedown", e => {{ if (compareMode === "split") {{ dragging = true; updateFromEvent(e); }} }});
 window.addEventListener("mousemove", e => {{ if (dragging) updateFromEvent(e); }});
 window.addEventListener("mouseup", () => dragging = false);
-stage.addEventListener("touchstart", e => {{ dragging = true; updateFromEvent(e); }}, {{passive:true}});
+stage.addEventListener("touchstart", e => {{ if (compareMode === "split") {{ dragging = true; updateFromEvent(e); }} }}, {{passive:true}});
 stage.addEventListener("touchmove", e => {{ if (dragging) updateFromEvent(e); }}, {{passive:true}});
 stage.addEventListener("touchend", () => dragging = false);
 
@@ -798,6 +1362,7 @@ window.addEventListener("keydown", e => {{
   if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
   if (e.key === "ArrowLeft") {{ e.preventDefault(); setSplit(splitPct - (e.shiftKey ? 10 : 2)); }}
   else if (e.key === "ArrowRight") {{ e.preventDefault(); setSplit(splitPct + (e.shiftKey ? 10 : 2)); }}
+  else if (e.key === "d" || e.key === "D") {{ e.preventDefault(); setCompareMode(compareMode === "diff" ? "split" : "diff"); }}
   else if (e.code === "Space" && !spacePeeking) {{ e.preventDefault(); spacePeeking = true; peekLeft(true); }}
   else if (["1","2","3","4","5"].includes(e.key)) {{
     const btns = document.querySelectorAll("#viewSeg button");
@@ -813,6 +1378,7 @@ renderSidebar();
 renderStage();
 renderGallery();
 setSplit(50);
+connectBridge();
 </script>
 </body></html>"""
     out_path.write_text(doc, encoding="utf-8")
