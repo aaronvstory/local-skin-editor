@@ -48,7 +48,8 @@ for _d in (MODELS_DIR, HF_CACHE_DIR, TMP_DIR, OUT_DIR, RESULTS_DIR):
 
 os.environ["HF_HOME"] = str(HF_CACHE_DIR)
 os.environ["HUGGINGFACE_HUB_CACHE"] = str(HF_CACHE_DIR / "hub")
-os.environ["HF_XET_HIGH_PERFORMANCE"] = "1"
+if os.environ.get("HF_HUB_DISABLE_XET") != "1":
+    os.environ["HF_XET_HIGH_PERFORMANCE"] = "1"
 os.environ["TMP"] = str(TMP_DIR)
 os.environ["TEMP"] = str(TMP_DIR)
 
@@ -734,6 +735,8 @@ def run_engine(
         return record
 
     try:
+        total_passes = len(faces) * len(modes) * len(realisms)
+        done_passes = 0
         for face_idx, (face_id, img_path) in enumerate(faces):
             with Image.open(img_path) as im:
                 rgb_u8 = np.array(ImageOps.exif_transpose(im).convert("RGB"))
@@ -816,6 +819,11 @@ def run_engine(
                             "cheek_uri": img_to_data_uri(cheek_u8, fmt="PNG"),
                             "edge_uri": img_to_data_uri(edge_u8, fmt="PNG"),
                         }
+                        done_passes += 1
+                        print(
+                            f"[progress] {engine_key} {done_passes}/{total_passes} {face_id} {run_key}",
+                            flush=True,
+                        )
                         print(
                             f"[{engine_key}] {face_id} {run_key}: {warm_s}s, VRAM={vram_mib}MiB, "
                             f"recomp={recomp_ms}ms, sim={sim}, align={align_info}",

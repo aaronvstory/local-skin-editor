@@ -29,7 +29,12 @@ Authoritative plan: `docs/local-skin-editor-final-plan.md`.
 - GPU VRAM returned to idle (`1039 / 16376 MiB`).
 - `C:` free space untouched (`199.6 GB`), `F:` free space `168.8 GB`.
 
-## Resume commands
+## Resume with visual launcher (recommended)
+
+Double-click `F:\claude\local-enhancor\launch_bakeoff.bat`.
+It opens `http://127.0.0.1:8749/` with live engine status, disk write speed, GPU VRAM, optional free `HF_TOKEN` input, Pause/Resume buttons, and Open Report.
+
+## Resume from terminal (alternative)
 
 Run from `F:\claude\local-enhancor` (optional: set `HF_TOKEN` for faster Hugging Face downloads):
 
