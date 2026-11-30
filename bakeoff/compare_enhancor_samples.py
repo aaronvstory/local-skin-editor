@@ -462,7 +462,7 @@ def main() -> int:
             continue
         if p.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp"):
             continue
-        eid = f"enhancor_{p.stem}"
+        eid = f"enhancor_{p.name}"
         if eid not in entries_by_id:
             print(f"[studio] Loading Enhancor Official sample: {p.name}", flush=True)
             ref_rgb = _load_rgb(p)
