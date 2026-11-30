@@ -35,6 +35,8 @@ share/
 
 # Node / Electron build outputs
 node_modules/
+.npm_cache/
+.electron_cache/
 web/dist/
 electron/dist/
 electron/out/

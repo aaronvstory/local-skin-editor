@@ -1,0 +1,410 @@
+"""Pluggable model registry for Local Skin Editor and Local Generative Expand.
+
+Default and recommended model: FLUX.2 klein 4B (Apache 2.0, 4 steps, 9.2 GB VRAM)
+plus its 72.5 MB Apache 2.0 Outpaint LoRA for Local Generative Expand.
+New models can be registered with register_model() without changing UI or API code.
+"""
+
+from __future__ import annotations
+
+import gc
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional
+
+from PIL import Image
+
+from engine.settings import configure_hf_env, data_home, detect_device_info
+
+
+@dataclass(frozen=True)
+class ModelSpec:
+    key: str
+    label: str
+    repo_id: str
+    role: str  # "skin" | "expand_lora"
+    license: str
+    est_gb: float
+    recommended: bool = False
+    default: bool = False
+    parent_key: Optional[str] = None
+    filename: Optional[str] = None
+    supports_expand: bool = False
+    vram_gb_est: float = 9.5
+    mac_16gb_fit: str = "Yes"
+    description: str = ""
+    extra_repos: List[str] = field(default_factory=list)
+
+
+SKIN_PROMPTS = {
+    "standard": (
+        "Close-up candid raw photograph of the exact same person, natural matte human skin "
+        "with subtle authentic pores, fine micro-texture, natural peach fuzz, soft natural lighting, "
+        "unchanged eyes eyebrows lips hair and expression, unretouched 35mm camera look"
+    ),
+    "heavy": (
+        "Ultra-detailed unretouched documentary portrait photograph of the exact same person, "
+        "pronounced realistic skin pores, natural skin grain, authentic micro-imperfections, "
+        "fine facial texture, matte real-camera finish, unchanged facial identity"
+    ),
+}
+
+EXPAND_PROMPT_DEFAULT = "Fill the green spaces according to the image"
+
+
+def _repo_cache_dir(repo_id: str) -> Path:
+    hf_home = configure_hf_env()
+    return hf_home / "hub" / f"models--{repo_id.replace('/', '--')}"
+
+
+def repo_cached_bytes(repo_id: str) -> int:
+    cdir = _repo_cache_dir(repo_id)
+    if not cdir.exists():
+        return 0
+    total = 0
+    blobs = cdir / "blobs"
+    if blobs.is_dir():
+        for f in blobs.iterdir():
+            if f.is_file():
+                try:
+                    total += f.stat().st_size
+                except OSError:
+                    pass
+    return total
+
+
+def is_repo_installed(repo_id: str, filename: Optional[str] = None, min_bytes: int = 50_000_000) -> bool:
+    cdir = _repo_cache_dir(repo_id)
+    snaps = cdir / "snapshots"
+    if not snaps.is_dir():
+        return False
+    if filename:
+        for snap in snaps.iterdir():
+            if (snap / filename).exists():
+                return True
+        return False
+    # Diffusers repo is installed once a snapshot has model_index.json + safetensors blobs.
+    has_index = False
+    for snap in snaps.iterdir():
+        if (snap / "model_index.json").exists():
+            has_index = True
+            break
+    if not has_index:
+        return False
+    return repo_cached_bytes(repo_id) >= min_bytes
+
+
+class BaseSkinEngine:
+    spec: ModelSpec
+
+    def __init__(self) -> None:
+        self.pipe: Any = None
+        self.outpaint_lora_loaded: bool = False
+        self.outpaint_lora_active: bool = False
+
+    def load(self, progress_cb: Optional[Callable[[str, int, str], None]] = None) -> None:
+        raise NotImplementedError
+
+    def diffuse_skin(
+        self,
+        crop_pil: Image.Image,
+        strength: float,
+        realism: float,
+        mode: str,
+        seed: int = 42,
+        step_cb: Optional[Callable[[int, int], None]] = None,
+    ) -> Image.Image:
+        raise NotImplementedError
+
+    def diffuse_expand(
+        self,
+        green_canvas_pil: Image.Image,
+        prompt: str = EXPAND_PROMPT_DEFAULT,
+        seed: int = 42,
+        lora_scale: float = 1.1,
+        step_cb: Optional[Callable[[int, int], None]] = None,
+    ) -> Image.Image:
+        raise NotImplementedError("This engine does not support local generative expand.")
+
+    def unload(self) -> None:
+        self.pipe = None
+        self.outpaint_lora_loaded = False
+        self.outpaint_lora_active = False
+        gc.collect()
+        try:
+            import torch
+
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+                torch.cuda.ipc_collect()
+            elif getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
+                torch.mps.empty_cache()
+        except Exception:
+            pass
+
+
+class Flux2KleinEngine(BaseSkinEngine):
+    spec = ModelSpec(
+        key="flux2_klein",
+        label="FLUX.2 klein 4B",
+        repo_id="black-forest-labs/FLUX.2-klein-4B",
+        role="skin",
+        license="Apache 2.0",
+        est_gb=15.3,
+        recommended=True,
+        default=True,
+        supports_expand=True,
+        vram_gb_est=9.2,
+        mac_16gb_fit="Yes (4-step offload)",
+        description="4-step editing-native FLUX.2 model. Best natural skin pores, fastest, Apache 2.0, supports 72 MB Local Expand LoRA.",
+    )
+
+    OUTPAINT_LORA_REPO = "fal/flux-2-klein-4B-outpaint-lora"
+    OUTPAINT_LORA_FILE = "flux-outpaint-lora.safetensors"
+
+    def load(self, progress_cb: Optional[Callable[[str, int, str], None]] = None) -> None:
+        import torch
+        from diffusers import Flux2KleinPipeline
+
+        configure_hf_env()
+        dev = detect_device_info()
+        if progress_cb:
+            progress_cb("loading", 25, f"Loading FLUX.2 klein 4B on {dev['name']}...")
+
+        dtype = torch.bfloat16 if dev["backend"] in ("cuda", "mps") else torch.float32
+        self.pipe = Flux2KleinPipeline.from_pretrained(self.spec.repo_id, dtype=dtype)
+        if dev["backend"] == "cuda":
+            self.pipe.enable_model_cpu_offload()
+        elif dev["backend"] == "mps":
+            # Keep peak unified RAM comfortably under 16 GB on M1/M2/M3 Pro Macs.
+            if dev.get("vram_total_mib", 0) <= 20000:
+                self.pipe.enable_sequential_cpu_offload(device="mps")
+            else:
+                self.pipe.to("mps")
+        else:
+            self.pipe.to("cpu")
+
+    def _set_outpaint_mode(self, enable: bool, lora_scale: float = 1.1) -> None:
+        if self.pipe is None:
+            return
+        if enable:
+            if not self.outpaint_lora_loaded:
+                configure_hf_env()
+                self.pipe.load_lora_weights(
+                    self.OUTPAINT_LORA_REPO,
+                    weight_name=self.OUTPAINT_LORA_FILE,
+                    adapter_name="outpaint",
+                )
+                self.outpaint_lora_loaded = True
+            self.pipe.set_adapters(["outpaint"], adapter_weights=[float(lora_scale)])
+            self.outpaint_lora_active = True
+        else:
+            if self.outpaint_lora_loaded and self.outpaint_lora_active:
+                self.pipe.disable_lora()
+                self.outpaint_lora_active = False
+
+    def _make_generator(self, seed: int):
+        import torch
+
+        dev = detect_device_info()["backend"]
+        gen_dev = "cuda" if dev == "cuda" else "cpu"
+        return torch.Generator(device=gen_dev).manual_seed(int(seed))
+
+    def diffuse_skin(
+        self,
+        crop_pil: Image.Image,
+        strength: float,
+        realism: float,
+        mode: str,
+        seed: int = 42,
+        step_cb: Optional[Callable[[int, int], None]] = None,
+    ) -> Image.Image:
+        assert self.pipe is not None
+        self._set_outpaint_mode(False)
+        w, h = crop_pil.size
+        steps = 4
+        prompt = SKIN_PROMPTS.get(mode, SKIN_PROMPTS["standard"])
+
+        def _cb(_pipe, step_idx, _t, kwargs):
+            if step_cb:
+                step_cb(step_idx + 1, steps)
+            return kwargs
+
+        out = self.pipe(
+            image=crop_pil,
+            prompt=prompt,
+            width=w,
+            height=h,
+            num_inference_steps=steps,
+            guidance_scale=1.0,
+            generator=self._make_generator(seed),
+            callback_on_step_end=_cb if step_cb else None,
+        ).images[0]
+        return out
+
+    def diffuse_expand(
+        self,
+        green_canvas_pil: Image.Image,
+        prompt: str = EXPAND_PROMPT_DEFAULT,
+        seed: int = 42,
+        lora_scale: float = 1.1,
+        step_cb: Optional[Callable[[int, int], None]] = None,
+    ) -> Image.Image:
+        assert self.pipe is not None
+        self._set_outpaint_mode(True, lora_scale=lora_scale)
+        w, h = green_canvas_pil.size
+        steps = 4
+        eff_prompt = (prompt or "").strip() or EXPAND_PROMPT_DEFAULT
+        if "green" not in eff_prompt.lower():
+            eff_prompt = f"{EXPAND_PROMPT_DEFAULT}. {eff_prompt}"
+
+        def _cb(_pipe, step_idx, _t, kwargs):
+            if step_cb:
+                step_cb(step_idx + 1, steps)
+            return kwargs
+
+        out = self.pipe(
+            image=green_canvas_pil,
+            prompt=eff_prompt,
+            width=w,
+            height=h,
+            num_inference_steps=steps,
+            guidance_scale=1.0,
+            generator=self._make_generator(seed),
+            callback_on_step_end=_cb if step_cb else None,
+        ).images[0]
+        return out
+
+
+class RealVisXLEngine(BaseSkinEngine):
+    spec = ModelSpec(
+        key="realvisxl",
+        label="RealVisXL V5.0 (Optional SDXL)",
+        repo_id="SG161222/RealVisXL_V5.0",
+        role="skin",
+        license="OpenRAIL++-M",
+        est_gb=6.5,
+        recommended=False,
+        default=False,
+        supports_expand=False,
+        vram_gb_est=10.5,
+        mac_16gb_fit="Yes (native MPS)",
+        description="Optional lightweight SDXL fallback (~6.5 GB). Softer cheek pores than FLUX.2 klein 4B.",
+    )
+
+    def load(self, progress_cb: Optional[Callable[[str, int, str], None]] = None) -> None:
+        import torch
+        from diffusers import AutoPipelineForImage2Image
+
+        configure_hf_env()
+        dev = detect_device_info()
+        dtype = torch.float16 if dev["backend"] in ("cuda", "mps") else torch.float32
+        self.pipe = AutoPipelineForImage2Image.from_pretrained(
+            self.spec.repo_id, dtype=dtype, variant="fp16" if dtype == torch.float16 else None
+        )
+        if dev["backend"] == "cuda":
+            self.pipe.to("cuda")
+        elif dev["backend"] == "mps":
+            self.pipe.to("mps")
+
+    def diffuse_skin(
+        self,
+        crop_pil: Image.Image,
+        strength: float,
+        realism: float,
+        mode: str,
+        seed: int = 42,
+        step_cb: Optional[Callable[[int, int], None]] = None,
+    ) -> Image.Image:
+        import torch
+
+        assert self.pipe is not None
+        steps = 20
+        prompt = SKIN_PROMPTS.get(mode, SKIN_PROMPTS["standard"])
+        dev = detect_device_info()["backend"]
+        gen = torch.Generator(device="cuda" if dev == "cuda" else "cpu").manual_seed(int(seed))
+
+        def _cb(_pipe, step_idx, _t, kwargs):
+            if step_cb:
+                step_cb(step_idx + 1, steps)
+            return kwargs
+
+        return self.pipe(
+            prompt=prompt,
+            negative_prompt="plastic skin, airbrushed, smooth cgi, deformed eyes, altered face",
+            image=crop_pil,
+            strength=float(strength),
+            num_inference_steps=steps,
+            guidance_scale=4.5,
+            generator=gen,
+            callback_on_step_end=_cb if step_cb else None,
+        ).images[0]
+
+
+OUTPAINT_LORA_SPEC = ModelSpec(
+    key="flux2_klein_outpaint",
+    label="FLUX.2 Klein Generative Expand LoRA",
+    repo_id="fal/flux-2-klein-4B-outpaint-lora",
+    filename="flux-outpaint-lora.safetensors",
+    role="expand_lora",
+    license="Apache 2.0",
+    est_gb=0.07,
+    recommended=True,
+    default=True,
+    parent_key="flux2_klein",
+    supports_expand=True,
+    vram_gb_est=0.1,
+    mac_16gb_fit="Yes (72.5 MB LoRA)",
+    description="72.5 MB Apache 2.0 outpainting LoRA by fal.ai. Reuses FLUX.2 klein 4B for seamless 3:4 / 9:16 generative expand.",
+)
+
+
+ENGINE_CLASSES: Dict[str, type[BaseSkinEngine]] = {
+    Flux2KleinEngine.spec.key: Flux2KleinEngine,
+    RealVisXLEngine.spec.key: RealVisXLEngine,
+}
+
+AUX_MODELS: Dict[str, ModelSpec] = {
+    OUTPAINT_LORA_SPEC.key: OUTPAINT_LORA_SPEC,
+}
+
+
+def register_engine(cls: type[BaseSkinEngine]) -> None:
+    """Register an additional skin engine dynamically for future extensibility."""
+    ENGINE_CLASSES[cls.spec.key] = cls
+
+
+def get_model_spec(key: str) -> Optional[ModelSpec]:
+    if key in ENGINE_CLASSES:
+        return ENGINE_CLASSES[key].spec
+    return AUX_MODELS.get(key)
+
+
+def list_models_status() -> List[Dict[str, Any]]:
+    """Return all registered models with live installed/cached size status."""
+    specs: List[ModelSpec] = [cls.spec for cls in ENGINE_CLASSES.values()] + list(AUX_MODELS.values())
+    rows: List[Dict[str, Any]] = []
+    for sp in specs:
+        min_b = 10_000_000 if sp.filename else 500_000_000
+        cached_b = repo_cached_bytes(sp.repo_id)
+        installed = is_repo_installed(sp.repo_id, filename=sp.filename, min_bytes=min_b)
+        rows.append(
+            {
+                "key": sp.key,
+                "label": sp.label,
+                "repo_id": sp.repo_id,
+                "role": sp.role,
+                "license": sp.license,
+                "est_gb": sp.est_gb,
+                "cached_gb": round(cached_b / (1024**3), 2),
+                "installed": installed,
+                "recommended": sp.recommended,
+                "default": sp.default,
+                "parent_key": sp.parent_key,
+                "supports_expand": sp.supports_expand,
+                "vram_gb_est": sp.vram_gb_est,
+                "mac_16gb_fit": sp.mac_16gb_fit,
+                "description": sp.description,
+            }
+        )
+    return rows

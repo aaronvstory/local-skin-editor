@@ -1,0 +1,108 @@
+"""Cross-platform paths, device detection, and on-demand configuration."""
+
+from __future__ import annotations
+
+import os
+import platform
+from pathlib import Path
+from typing import Any, Dict
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+
+
+def data_home() -> Path:
+    """Resolve where model weights and caches live.
+
+    In a source checkout (when hf_cache or models already exists beside ROOT_DIR),
+    keep everything inside ROOT_DIR (e.g. F:\\claude\\local-enhancor).
+    In an installed desktop app with LOCAL_SKIN_USER_DATA set, store caches there
+    so the app bundle stays tiny and weights download strictly on demand.
+    """
+    env_home = os.environ.get("LOCAL_SKIN_HOME", "").strip()
+    if env_home:
+        return Path(env_home)
+    if (ROOT_DIR / "hf_cache").exists() or (ROOT_DIR / "models").exists():
+        return ROOT_DIR
+    user_data = os.environ.get("LOCAL_SKIN_USER_DATA", "").strip()
+    if user_data:
+        return Path(user_data)
+    return ROOT_DIR
+
+
+def configure_hf_env() -> Path:
+    """Pin Hugging Face cache to data_home() and prefer resumable Plain HTTP."""
+    home = data_home()
+    hf_home = home / "hf_cache"
+    hf_hub = hf_home / "hub"
+    hf_hub.mkdir(parents=True, exist_ok=True)
+    os.environ.setdefault("HF_HOME", str(hf_home))
+    os.environ.setdefault("HUGGINGFACE_HUB_CACHE", str(hf_hub))
+    os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
+    tok_file = hf_home / "token"
+    if tok_file.is_file() and not os.environ.get("HF_TOKEN"):
+        tok = tok_file.read_text(encoding="utf-8").strip()
+        if tok:
+            os.environ["HF_TOKEN"] = tok
+    return hf_home
+
+
+def models_dir() -> Path:
+    d = data_home() / "models"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def bisenet_path() -> Path:
+    return models_dir() / "face_parsing" / "resnet18.onnx"
+
+
+def detect_device_info() -> Dict[str, Any]:
+    """Detect CUDA (Windows/Linux), MPS (Apple Silicon macOS), or CPU cleanly."""
+    sys_name = platform.system()
+    info: Dict[str, Any] = {
+        "platform": sys_name,
+        "arch": platform.machine(),
+        "backend": "cpu",
+        "available": False,
+        "name": "CPU",
+        "vram_used_mib": 0,
+        "vram_total_mib": 0,
+    }
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            free_b, total_b = torch.cuda.mem_get_info()
+            info.update(
+                {
+                    "backend": "cuda",
+                    "available": True,
+                    "name": torch.cuda.get_device_name(0),
+                    "vram_used_mib": round((total_b - free_b) / (1024**2)),
+                    "vram_total_mib": round(total_b / (1024**2)),
+                }
+            )
+            return info
+        if getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
+            total_mib = 0
+            if sys_name == "Darwin":
+                try:
+                    import subprocess
+
+                    out = subprocess.check_output(["sysctl", "-n", "hw.memsize"], text=True).strip()
+                    total_mib = round(int(out) / (1024**2))
+                except Exception:
+                    total_mib = 16384
+            info.update(
+                {
+                    "backend": "mps",
+                    "available": True,
+                    "name": f"Apple Silicon MPS ({platform.machine()})",
+                    "vram_used_mib": 0,
+                    "vram_total_mib": total_mib,
+                }
+            )
+            return info
+    except Exception:
+        pass
+    return info

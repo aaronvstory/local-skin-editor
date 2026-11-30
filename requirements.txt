@@ -1,0 +1,16 @@
+torch>=2.5.0
+torchvision>=0.20.0
+diffusers @ git+https://github.com/huggingface/diffusers.git
+transformers>=4.50.0
+accelerate>=1.0.0
+peft>=0.14.0
+safetensors>=0.4.5
+huggingface_hub>=0.28.0
+onnxruntime>=1.19.0
+insightface>=0.7.3
+opencv-python>=4.10.0
+pillow>=10.4.0
+scipy>=1.13.0
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+python-multipart>=0.0.12

@@ -1,0 +1,17 @@
+@import "tailwindcss";
+
+@layer base {
+  * {
+    box-sizing: border-box;
+  }
+  body {
+    margin: 0;
+    font-family: "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+    background: #09090c;
+    color: #f4f4f6;
+  }
+}
+
+input[type="range"] {
+  accent-color: #3b82f6;
+}

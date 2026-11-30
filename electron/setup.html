@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Local Skin Editor · Starting</title>
+    <style>
+      body {
+        margin: 0;
+        height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #09090c;
+        color: #f4f4f6;
+        font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      }
+      .card {
+        max-width: 480px;
+        background: #111116;
+        border: 1px solid #272733;
+        border-radius: 16px;
+        padding: 28px;
+        text-align: center;
+      }
+      h1 { margin: 0 0 10px; font-size: 18px; }
+      p { margin: 0; font-size: 13px; color: #a1a1b0; line-height: 1.5; }
+      code {
+        display: block;
+        margin-top: 14px;
+        padding: 10px;
+        border-radius: 8px;
+        background: #09090c;
+        border: 1px solid #272733;
+        color: #93c5fd;
+        font-size: 11.5px;
+        text-align: left;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <h1 id="title">Starting Local GPU Engine...</h1>
+      <p id="body">Zero VRAM is used until you click Generate.</p>
+      <code id="cmd" style="display:none"></code>
+    </div>
+    <script>
+      const q = new URLSearchParams(window.location.search);
+      if (q.get("booting") !== "1") {
+        document.getElementById("title").textContent = "Local Python Runtime Required";
+        document.getElementById("body").textContent =
+          "Create the project virtual environment beside the app so the local FLUX.2 klein 4B engine can run offline at $0.";
+        const c = document.getElementById("cmd");
+        c.style.display = "block";
+        c.textContent = "uv venv .venv && uv pip install --python .venv -r requirements.txt";
+      }
+    </script>
+  </body>
+</html>
