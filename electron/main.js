@@ -21,12 +21,24 @@ let enginePort = null;
 const sessionToken = crypto.randomBytes(24).toString("hex");
 
 function candidateRoots() {
-  const roots = [ROOT];
-  if (app.isPackaged) {
-    const exeDir = path.dirname(app.getPath("exe"));
-    roots.push(exeDir, path.resolve(exeDir, ".."), process.resourcesPath || exeDir);
+  const roots = [];
+  if (process.env.LOCAL_SKIN_EDITOR_DIR) {
+    roots.push(path.resolve(process.env.LOCAL_SKIN_EDITOR_DIR));
   }
-  return roots;
+  roots.push(ROOT);
+  if (app.isPackaged) {
+    let cur = path.dirname(app.getPath("exe"));
+    for (let i = 0; i < 4; i++) {
+      roots.push(cur);
+      const next = path.resolve(cur, "..");
+      if (next === cur) break;
+      cur = next;
+    }
+    if (process.resourcesPath) {
+      roots.push(process.resourcesPath);
+    }
+  }
+  return [...new Set(roots)];
 }
 
 function resolveEngineAndPython() {
