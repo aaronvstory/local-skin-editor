@@ -32,7 +32,27 @@ RESULTS_DIR = ROOT_DIR / "bakeoff" / "results"
 OUT_DIR = ROOT_DIR / "bakeoff" / "out"
 HF_HUB_DIR = ROOT_DIR / "hf_cache" / "hub"
 HF_XET_DIR = ROOT_DIR / "hf_cache" / "xet"
+HF_TOKEN_FILE = ROOT_DIR / "hf_cache" / "token"
 REPORT_PATH = ROOT_DIR / "bakeoff" / "report.html"
+
+
+def _has_saved_hf_token() -> bool:
+    if (os.environ.get("HF_TOKEN") or "").strip():
+        return True
+    try:
+        return HF_TOKEN_FILE.is_file() and bool(HF_TOKEN_FILE.read_text(encoding="utf-8").strip())
+    except OSError:
+        return False
+
+
+def _engine_json_ok(key: str) -> bool:
+    res_file = RESULTS_DIR / f"{key}.json"
+    if not res_file.is_file():
+        return False
+    try:
+        return json.loads(res_file.read_text(encoding="utf-8")).get("status") == "ok"
+    except Exception:
+        return False
 
 ENGINES: List[Dict[str, Any]] = [
     {
@@ -177,7 +197,7 @@ class BakeoffController:
         self._last_speed_ts: Optional[float] = None
         self._speed_mbps: float = 0.0
         self._active_xet_gb: float = 0.0
-        self._hf_token_present: bool = bool(os.environ.get("HF_TOKEN"))
+        self._hf_token_present: bool = _has_saved_hf_token()
 
     def _log(self, line: str) -> None:
         ts = time.strftime("%H:%M:%S")
@@ -289,7 +309,7 @@ class BakeoffController:
         self,
         engines: List[str],
         hf_token: str = "",
-        disable_xet: bool = False,
+        disable_xet: bool = True,
         force_rerun: bool = False,
     ) -> Tuple[bool, str]:
         valid_keys = {e["key"] for e in ENGINES}
@@ -297,9 +317,17 @@ class BakeoffController:
         if not picked:
             return False, "Select at least one engine."
         if not force_rerun:
-            picked = [k for k in picked if not (RESULTS_DIR / f"{k}.json").is_file()]
+            picked = [k for k in picked if not _engine_json_ok(k)]
             if not picked:
                 return False, "All selected engines are already complete."
+
+        cleaned_tok = hf_token.strip()
+        if cleaned_tok:
+            try:
+                HF_TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
+                HF_TOKEN_FILE.write_text(cleaned_tok, encoding="utf-8")
+            except OSError:
+                pass
 
         with self._lock:
             if self._state == "running":
@@ -311,12 +339,11 @@ class BakeoffController:
             self._pass_total = 36
             self._pass_detail = ""
             self._fetch_detail = ""
-            if hf_token.strip():
-                self._hf_token_present = True
+            self._hf_token_present = _has_saved_hf_token()
 
         threading.Thread(
             target=self._run_worker,
-            args=(picked, hf_token.strip(), disable_xet),
+            args=(picked, cleaned_tok, disable_xet),
             daemon=True,
         ).start()
         return True, f"Started queue: {', '.join(picked)}"
@@ -385,8 +412,14 @@ class BakeoffController:
         env["TMP"] = str(ROOT_DIR / ".tmp")
         env["TEMP"] = str(ROOT_DIR / ".tmp")
         env["PYTHONUNBUFFERED"] = "1"
-        if hf_token:
-            env["HF_TOKEN"] = hf_token
+        effective_tok = hf_token
+        if not effective_tok and HF_TOKEN_FILE.is_file():
+            try:
+                effective_tok = HF_TOKEN_FILE.read_text(encoding="utf-8").strip()
+            except OSError:
+                effective_tok = ""
+        if effective_tok:
+            env["HF_TOKEN"] = effective_tok
         if disable_xet:
             env["HF_HUB_DISABLE_XET"] = "1"
             env.pop("HF_XET_HIGH_PERFORMANCE", None)
@@ -533,6 +566,7 @@ HTML_PAGE = """<!doctype html>
       <div class="chip" id="gpuChip">GPU: --</div>
       <div class="chip" id="diskChip">Disk: --</div>
       <div class="chip" id="speedChip">Speed: 0.0 MB/s</div>
+      <div class="chip" id="tokChip">HF Token: --</div>
       <div class="chip" id="stateChip">State: idle</div>
     </div>
   </div>
@@ -542,8 +576,8 @@ HTML_PAGE = """<!doctype html>
       <button class="primary" id="startBtn" onclick="startBakeoff()">Resume / Start</button>
       <button class="warn" id="pauseBtn" onclick="pauseBakeoff()" disabled>Pause Now</button>
       <button class="good" id="reportBtn" onclick="openReport()">Open Report</button>
-      <input type="password" id="hfToken" placeholder="Optional free HF_TOKEN (faster downloads)"/>
-      <label class="chk"><input type="checkbox" id="disableXet"/> Plain HTTP (disable Xet)</label>
+      <input type="password" id="hfToken" placeholder="Optional free HF_TOKEN (saved locally)"/>
+      <label class="chk"><input type="checkbox" id="disableXet" checked/> Plain HTTP resume (recommended)</label>
     </div>
     <div class="msg" id="msgBar">Partial downloads and finished JSONs stay on F: across pauses.</div>
   </div>
@@ -594,7 +628,8 @@ async function openReport() {
 function render(s) {
   document.getElementById("gpuChip").textContent = `${s.gpu.name} · ${s.gpu.vram_used_mib}/${s.gpu.vram_total_mib} MiB (${s.gpu.gpu_util_pct}%)`;
   document.getElementById("diskChip").textContent = `C: ${s.disk.c_free_gb} GB · F: ${s.disk.f_free_gb} GB free`;
-  document.getElementById("speedChip").textContent = `Disk write: ${s.speed_mbps.toFixed(1)} MB/s`;
+  document.getElementById("speedChip").textContent = `Speed: ${s.speed_mbps.toFixed(1)} MB/s`;
+  document.getElementById("tokChip").textContent = s.hf_token_set ? "HF Token: active" : "HF Token: none";
   document.getElementById("stateChip").textContent = `State: ${s.state}`;
 
   const running = s.state === "running";

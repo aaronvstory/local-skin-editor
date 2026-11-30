@@ -48,6 +48,9 @@ for _d in (MODELS_DIR, HF_CACHE_DIR, TMP_DIR, OUT_DIR, RESULTS_DIR):
 
 os.environ["HF_HOME"] = str(HF_CACHE_DIR)
 os.environ["HUGGINGFACE_HUB_CACHE"] = str(HF_CACHE_DIR / "hub")
+# Default to plain HTTP streaming (real .incomplete HTTP Range resume on disk)
+# because hf-xet throws away multi-GB in-memory buffers on transient CAS errors.
+os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
 if os.environ.get("HF_HUB_DISABLE_XET") != "1":
     os.environ["HF_XET_HIGH_PERFORMANCE"] = "1"
 os.environ["TMP"] = str(TMP_DIR)
@@ -724,14 +727,46 @@ def run_engine(
     print(f"\n=== [{engine_key}] Loading {eng.label} ===", flush=True)
     if torch.cuda.is_available():
         torch.cuda.reset_peak_memory_stats()
-    try:
-        record["cold_load_s"] = eng.load()
-        record["lora_error"] = getattr(eng, "lora_error", "")
-        print(f"=== [{engine_key}] Loaded in {record['cold_load_s']}s ===", flush=True)
-    except Exception as exc:
+    last_exc: Optional[Exception] = None
+    for attempt in range(1, 6):
+        try:
+            record["cold_load_s"] = eng.load()
+            record["lora_error"] = getattr(eng, "lora_error", "")
+            print(f"=== [{engine_key}] Loaded in {record['cold_load_s']}s ===", flush=True)
+            last_exc = None
+            break
+        except Exception as exc:
+            last_exc = exc
+            msg = str(exc)
+            transient = any(
+                k in msg.lower()
+                for k in (
+                    "decoding response body",
+                    "incomplete",
+                    "connection",
+                    "timeout",
+                    "chunked",
+                    "cas client",
+                    "temporarily",
+                    "502",
+                    "503",
+                    "504",
+                )
+            )
+            if transient and attempt < 5:
+                wait_s = 5 * attempt
+                print(
+                    f"[retry] [{engine_key}] Transient download/load error (attempt {attempt}/5): {exc}. "
+                    f"Resuming in {wait_s}s...",
+                    flush=True,
+                )
+                time.sleep(wait_s)
+                continue
+            break
+    if last_exc is not None:
         record["status"] = "load_failed"
-        record["error"] = f"{type(exc).__name__}: {exc}\n{traceback.format_exc()[-800:]}"
-        print(f"!!! [{engine_key}] Load failed: {exc}", flush=True)
+        record["error"] = f"{type(last_exc).__name__}: {last_exc}\n{traceback.format_exc()[-800:]}"
+        print(f"!!! [{engine_key}] Load failed: {last_exc}", flush=True)
         return record
 
     try:
@@ -1076,17 +1111,25 @@ def main() -> int:
     records: List[Dict[str, Any]] = []
     for ekey in args.engines:
         res_file = RESULTS_DIR / f"{ekey}.json"
-        if args.report_only and res_file.is_file():
-            records.append(json.loads(res_file.read_text(encoding="utf-8")))
+        if args.report_only:
+            if res_file.is_file():
+                records.append(json.loads(res_file.read_text(encoding="utf-8")))
             continue
-        if not args.report_only:
-            rec = run_engine(ekey, faces, parser, analyzer, realisms, modes, textures)
+        rec = run_engine(ekey, faces, parser, analyzer, realisms, modes, textures)
+        if rec.get("status") == "ok" or not res_file.is_file():
             res_file.write_text(json.dumps(rec, indent=2), encoding="utf-8")
-            records.append(rec)
+        records.append(rec)
 
+    # Always include all saved engines in report.html so single-engine runs
+    # never wipe earlier completed engines from the report.
+    combined: List[Dict[str, Any]] = []
+    for ekey in ALL_ENGINES:
+        rf = RESULTS_DIR / f"{ekey}.json"
+        if rf.is_file():
+            combined.append(json.loads(rf.read_text(encoding="utf-8")))
     snap_after = disk_and_temp_snapshot()
     report_path = ROOT_DIR / "bakeoff" / "report.html"
-    build_html_report(faces, parser, analyzer, records, snap_before, snap_after, report_path)
+    build_html_report(faces, parser, analyzer, combined or records, snap_before, snap_after, report_path)
     return 0
 
 
