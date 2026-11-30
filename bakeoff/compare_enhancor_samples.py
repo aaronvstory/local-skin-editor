@@ -1,10 +1,11 @@
-"""Head-to-head comparison harness: Enhancor Official samples vs Local Engines.
+"""Interactive Visual Comparison Studio: Original vs Enhancor Official vs Local Models.
 
-Runs cached local engines from Phase 0 on enhancor-samples/source.jpg and builds
-an interactive HTML harness (bakeoff/enhancor_head_to_head.html) with:
-- Draggable BEFORE / AFTER split-curtain (pick ANY left vs ANY right)
-- 200% cheek pore zoom and 200% eye + lip edge zoom crops
-- Measured identity cosine, warm seconds, peak VRAM, and native resolution
+Runs cached local engines on enhancor-samples/source.jpg and builds a polished,
+self-contained interactive showcase at bakeoff/enhancor_head_to_head.html with:
+- Hero Enhancor-V4-style draggable BEFORE / AFTER split-curtain
+- One-click LEFT / RIGHT model pills + Mode (Standard/Heavy) + Strength toggles
+- Instant Face / 200% Cheek Pores / 200% Eye & Lip Edge view modes inside the slider
+- Clean metrics table (speed, VRAM, identity %, $0 cost) and click-to-compare gallery
 """
 
 from __future__ import annotations
@@ -48,7 +49,14 @@ from bakeoff.run_bakeoff import (
 SAMPLES_DIR = ROOT_DIR / "enhancor-samples"
 SAMPLES_OUT = ROOT_DIR / "bakeoff" / "samples_out"
 REPORT_OUT = ROOT_DIR / "bakeoff" / "enhancor_head_to_head.html"
-STATE_JSON = SAMPLES_OUT / "head_to_head.json"
+ENTRIES_JSON = SAMPLES_OUT / "entries.json"
+
+FRIENDLY_ENGINE_NAMES = {
+    "realvisxl": "RealVisXL V5.0",
+    "flux2_klein": "FLUX.2 klein 4B",
+    "z_image_turbo": "Z-Image Turbo",
+    "flux1_dev_realskin": "FLUX.1-dev + RealSkin v2",
+}
 
 
 def _load_rgb(path: Path) -> np.ndarray:
@@ -59,8 +67,14 @@ def _load_rgb(path: Path) -> np.ndarray:
 def _make_entry(
     entry_id: str,
     group: str,
+    engine_key: str,
     label: str,
-    meta: str,
+    short_label: str,
+    mode: str,
+    realism: float,
+    warm_s: float,
+    vram_mib: float,
+    recomp_ms: float,
     rgb_native: np.ndarray,
     orig_full: np.ndarray,
     crop_box,
@@ -80,11 +94,18 @@ def _make_entry(
     return {
         "id": entry_id,
         "group": group,
+        "engine_key": engine_key,
         "label": label,
-        "meta": f"{meta} · {native_dims} · cos={sim}",
+        "short_label": short_label,
+        "mode": mode,
+        "realism": realism,
+        "warm_s": warm_s,
+        "vram_mib": vram_mib,
+        "recomp_ms": recomp_ms,
         "identity_cos": sim,
         "native_dims": native_dims,
-        "face_uri": img_to_data_uri(face_crop, max_dim=768, fmt="JPEG", quality=93),
+        "face_uri": img_to_data_uri(face_crop, max_dim=960, fmt="JPEG", quality=94),
+        "full_uri": img_to_data_uri(aligned_ref, max_dim=960, fmt="JPEG", quality=92),
         "cheek_uri": img_to_data_uri(cheek_u8, fmt="PNG"),
         "edge_uri": img_to_data_uri(edge_u8, fmt="PNG"),
     }
@@ -92,98 +113,174 @@ def _make_entry(
 
 def build_html(entries: List[Dict[str, Any]], source_dims: str, out_path: Path) -> None:
     entries_json = json.dumps(entries)
-    options_html = "".join(
-        f"<option value='{html.escape(e['id'])}'>[{html.escape(e['group'])}] {html.escape(e['label'])}</option>"
-        for e in entries
-    )
-
-    cards_html = []
-    for e in entries:
-        cls = "card orig" if e["group"] == "ORIGINAL" else ("card ref" if e["group"] == "ENHANCOR OFFICIAL" else "card local")
-        cards_html.append(
-            f"<div class='{cls}' data-group='{html.escape(e['group'])}'>"
-            f"<div class='tag'><span>{html.escape(e['group'])}</span> · {html.escape(e['label'])}</div>"
-            f"<img class='full' src='{e['face_uri']}' onclick=\"pickRight('{html.escape(e['id'])}')\" title='Click to load on RIGHT side of split compare'/>"
-            f"<div class='crops'>"
-            f"<img src='{e['cheek_uri']}' title='200% cheek pores'/>"
-            f"<img src='{e['edge_uri']}' title='200% eye + lip edge'/>"
-            f"</div>"
-            f"<div class='meta'>{html.escape(e['meta'])}</div>"
-            f"<div class='acts'>"
-            f"<button onclick=\"pickLeft('{html.escape(e['id'])}')\">Set LEFT</button>"
-            f"<button onclick=\"pickRight('{html.escape(e['id'])}')\">Set RIGHT</button>"
-            f"</div></div>"
-        )
 
     doc = f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"/>
-<title>Head-to-Head: Enhancor Official vs Local Engines</title>
+<title>Local Skin Editor · Model Comparison Studio</title>
 <style>
-  :root {{ --bg:#0b0b0e; --card:#141418; --border:#27272a; --text:#e4e4e7; --dim:#a1a1aa; --blue:#2563eb; --amber:#d97706; --green:#16a34a; }}
+  :root {{
+    --bg:#09090b; --surface:#121216; --card:#18181d; --border:#27272f;
+    --text:#f4f4f5; --dim:#a1a1aa; --blue:#2563eb; --blue-hi:#3b82f6;
+    --green:#16a34a; --amber:#d97706;
+  }}
   * {{ box-sizing:border-box; }}
-  body {{ margin:0; padding:20px; background:var(--bg); color:var(--text); font-family:Segoe UI, system-ui, sans-serif; }}
-  h1, h2 {{ margin:0 0 10px 0; }}
-  .sub {{ color:var(--dim); font-size:13px; margin-bottom:14px; }}
-  .hero {{ background:var(--card); border:1px solid var(--border); border-radius:12px; padding:14px; margin-bottom:20px; }}
-  .bar {{ display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-bottom:12px; }}
-  select, button {{ background:#1c1c22; color:var(--text); border:1px solid var(--border); border-radius:6px; padding:6px 10px; font-size:13px; cursor:pointer; }}
-  button.active {{ background:var(--blue); border-color:#3b82f6; }}
-  .stage-wrap {{ display:flex; justify-content:center; }}
-  .stage {{ position:relative; width:min(720px, 92vw); aspect-ratio:1/1; overflow:hidden; border-radius:10px; border:1px solid var(--border); user-select:none; cursor:ew-resize; background:#09090b; }}
+  body {{ margin:0; background:var(--bg); color:var(--text); font-family:Segoe UI, system-ui, -apple-system, sans-serif; }}
+  .topbar {{ position:sticky; top:0; z-index:20; background:rgba(12,12,15,0.92); backdrop-filter:blur(10px); border-bottom:1px solid var(--border); padding:12px 24px; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; }}
+  .brand {{ display:flex; align-items:center; gap:10px; font-weight:700; font-size:16px; }}
+  .brand .dot {{ width:10px; height:10px; border-radius:50%; background:var(--blue-hi); box-shadow:0 0 10px var(--blue-hi); }}
+  .pill-meta {{ font-size:12px; color:var(--dim); background:var(--card); border:1px solid var(--border); padding:5px 10px; border-radius:99px; white-space:nowrap; }}
+  .wrap {{ max-width:1360px; margin:0 auto; padding:20px 24px 48px; }}
+  .studio {{ display:grid; grid-template-columns:340px 1fr; gap:18px; align-items:start; }}
+  @media (max-width: 980px) {{ .studio {{ grid-template-columns:1fr; }} }}
+  .panel {{ background:var(--surface); border:1px solid var(--border); border-radius:14px; padding:16px; display:flex; flex-direction:column; gap:14px; }}
+  .sec-title {{ font-size:11px; text-transform:uppercase; letter-spacing:0.08em; color:var(--dim); font-weight:700; margin-bottom:6px; }}
+  .btn-stack {{ display:flex; flex-direction:column; gap:6px; }}
+  .pick-btn {{ width:100%; text-align:left; background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:8px; padding:9px 11px; font-size:13px; cursor:pointer; display:flex; justify-content:space-between; align-items:center; gap:8px; transition:border-color 0.15s, background 0.15s; }}
+  .pick-btn:hover {{ border-color:#52525b; background:#1f1f26; }}
+  .pick-btn.active-left {{ border-color:#60a5fa; background:#172554; }}
+  .pick-btn.active-right {{ border-color:#22c55e; background:#14532d; }}
+  .pick-btn.active-ref {{ border-color:#f59e0b; background:#451a03; }}
+  .tag-mini {{ font-size:10px; padding:2px 6px; border-radius:99px; font-weight:700; white-space:nowrap; background:#27272f; color:var(--dim); }}
+  .active-left .tag-mini {{ background:#2563eb; color:#fff; }}
+  .active-right .tag-mini {{ background:#16a34a; color:#fff; }}
+  .active-ref .tag-mini {{ background:#d97706; color:#fff; }}
+  .seg {{ display:flex; gap:6px; flex-wrap:wrap; }}
+  .seg button {{ flex:1 1 auto; background:var(--card); color:var(--dim); border:1px solid var(--border); border-radius:8px; padding:7px 10px; font-size:12px; font-weight:600; cursor:pointer; white-space:nowrap; }}
+  .seg button.active {{ background:var(--blue); color:#fff; border-color:var(--blue-hi); }}
+  .stage-card {{ background:var(--surface); border:1px solid var(--border); border-radius:14px; padding:16px; display:flex; flex-direction:column; gap:12px; }}
+  .stage-bar {{ display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; }}
+  .stage-wrap {{ display:flex; justify-content:center; align-items:center; background:#070709; border:1px solid var(--border); border-radius:12px; padding:10px; }}
+  .stage {{ position:relative; width:min(760px, 100%); aspect-ratio:1/1; overflow:hidden; border-radius:8px; user-select:none; cursor:ew-resize; background:#09090b; }}
+  .stage.portrait {{ aspect-ratio:9/16; width:min(460px, 100%); }}
   .stage img {{ position:absolute; inset:0; width:100%; height:100%; object-fit:contain; pointer-events:none; }}
   #rightWrap {{ position:absolute; inset:0; overflow:hidden; clip-path:inset(0 0 0 50%); }}
-  #divider {{ position:absolute; top:0; bottom:0; left:50%; width:2px; background:#fff; transform:translateX(-1px); pointer-events:none; }}
-  #knob {{ position:absolute; top:50%; left:50%; width:38px; height:38px; border-radius:50%; background:#fff; color:#111; font-weight:700; display:flex; align-items:center; justify-content:center; transform:translate(-50%,-50%); box-shadow:0 2px 10px rgba(0,0,0,0.6); pointer-events:none; }}
-  .pill {{ position:absolute; top:12px; padding:4px 10px; border-radius:6px; background:rgba(0,0,0,0.72); font-size:12px; font-weight:600; pointer-events:none; }}
-  .pill.left {{ left:12px; }}
-  .pill.right {{ right:12px; }}
-  .grid {{ display:flex; flex-wrap:wrap; gap:12px; }}
-  .card {{ flex:1 1 280px; max-width:340px; background:var(--card); border:1px solid var(--border); border-radius:10px; padding:10px; display:flex; flex-direction:column; gap:6px; }}
-  .card.orig {{ border-color:#60a5fa; }}
-  .card.ref {{ border-color:#f59e0b; }}
-  .card.local {{ border-color:#22c55e; }}
-  .tag {{ font-size:12px; font-weight:600; }}
-  .tag span {{ color:#93c5fd; }}
-  .card.ref .tag span {{ color:#fbbf24; }}
-  .card.local .tag span {{ color:#86efac; }}
-  img.full {{ width:100%; border-radius:6px; cursor:pointer; }}
-  .crops {{ display:grid; grid-template-columns:1fr 1fr; gap:4px; }}
-  .crops img {{ width:100%; border-radius:4px; border:1px solid var(--border); }}
-  .meta {{ font-size:11px; color:var(--dim); }}
-  .acts {{ display:flex; gap:6px; }}
-  .acts button {{ flex:1; font-size:12px; padding:5px 8px; }}
+  #divider {{ position:absolute; top:0; bottom:0; left:50%; width:2px; background:#fff; box-shadow:0 0 8px rgba(0,0,0,0.8); transform:translateX(-1px); pointer-events:none; }}
+  #knob {{ position:absolute; top:50%; left:50%; width:42px; height:42px; border-radius:50%; background:#fff; color:#111; font-weight:800; font-size:14px; display:flex; align-items:center; justify-content:center; transform:translate(-50%,-50%); box-shadow:0 4px 16px rgba(0,0,0,0.65); pointer-events:none; }}
+  .pill {{ position:absolute; top:12px; padding:5px 11px; border-radius:8px; background:rgba(9,9,11,0.82); border:1px solid rgba(255,255,255,0.14); font-size:12px; font-weight:600; pointer-events:none; backdrop-filter:blur(6px); }}
+  .pill.left {{ left:12px; color:#93c5fd; }}
+  .pill.right {{ right:12px; color:#86efac; }}
+  .hint {{ position:absolute; bottom:12px; left:50%; transform:translateX(-50%); padding:5px 12px; border-radius:99px; background:rgba(9,9,11,0.78); color:#d4d4d8; font-size:12px; pointer-events:none; white-space:nowrap; }}
+  .metrics-row {{ display:flex; flex-wrap:wrap; gap:10px; }}
+  .mcard {{ flex:1 1 180px; background:var(--card); border:1px solid var(--border); border-radius:10px; padding:10px 12px; }}
+  .mcard .k {{ font-size:11px; color:var(--dim); }}
+  .mcard .v {{ font-size:15px; font-weight:700; margin-top:2px; }}
+  .gallery-sec {{ margin-top:24px; }}
+  .gallery {{ display:flex; flex-wrap:wrap; gap:12px; margin-top:10px; }}
+  .gcard {{ flex:1 1 250px; max-width:310px; background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:10px; display:flex; flex-direction:column; gap:7px; }}
+  .gcard.ref {{ border-color:#92400e; }}
+  .gcard.local {{ border-color:#166534; }}
+  .gcard.orig {{ border-color:#1d4ed8; }}
+  .gtag {{ font-size:12px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }}
+  .gcard img.thumb {{ width:100%; border-radius:6px; cursor:pointer; display:block; }}
+  .gcrops {{ display:grid; grid-template-columns:1fr 1fr; gap:5px; }}
+  .gcrops img {{ width:100%; border-radius:5px; border:1px solid var(--border); cursor:pointer; }}
+  .gmeta {{ font-size:11px; color:var(--dim); }}
+  .gacts {{ display:flex; gap:6px; }}
+  .gacts button {{ flex:1; background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:5px 8px; font-size:12px; font-weight:600; cursor:pointer; }}
+  .gacts button:hover {{ background:#27272f; }}
 </style></head><body>
-<h1>Head-to-Head: Enhancor Official vs Local Engines ($0)</h1>
-<div class="sub">Source: enhancor-samples/source.jpg ({html.escape(source_dims)}). Drag the split handle to compare ANY two outputs directly.</div>
 
-<div class="hero">
-  <div class="bar">
-    <label>LEFT: <select id="selLeft" onchange="syncStage()">{options_html}</select></label>
-    <label>RIGHT: <select id="selRight" onchange="syncStage()">{options_html}</select></label>
-    <button class="active" id="vFace" onclick="setView('face_uri', this)">Face Crop</button>
-    <button id="vCheek" onclick="setView('cheek_uri', this)">200% Cheek Pores</button>
-    <button id="vEdge" onclick="setView('edge_uri', this)">200% Eye &amp; Lip Edge</button>
-  </div>
-  <div class="stage-wrap">
-    <div class="stage" id="stage">
-      <img id="imgLeft"/>
-      <div id="rightWrap"><img id="imgRight"/></div>
-      <div id="divider"></div>
-      <div id="knob">&lt; &gt;</div>
-      <div class="pill left" id="pillLeft">LEFT</div>
-      <div class="pill right" id="pillRight">RIGHT</div>
-    </div>
-  </div>
+<div class="topbar">
+  <div class="brand"><span class="dot"></span> Local Skin Editor · Side-by-Side Comparison Studio</div>
+  <div class="pill-meta">Source: enhancor-samples/source.jpg ({html.escape(source_dims)}) · Local runs cost $0</div>
 </div>
 
-<h2>All Outputs (Click Set LEFT / Set RIGHT to load into the draggable compare)</h2>
-<div class="grid">{''.join(cards_html)}</div>
+<div class="wrap">
+  <div class="studio">
+    <div class="panel">
+      <div>
+        <div class="sec-title">1. Left Side (Baseline to compare against)</div>
+        <div class="btn-stack" id="leftList"></div>
+      </div>
+
+      <div>
+        <div class="sec-title">2. Right Side (Model to inspect)</div>
+        <div class="btn-stack" id="rightList"></div>
+      </div>
+
+      <div>
+        <div class="sec-title">3. Local Model Mode &amp; Strength</div>
+        <div class="seg" id="modeSeg">
+          <button class="active" onclick="setMode('standard', this)">Standard (Identity)</button>
+          <button onclick="setMode('heavy', this)">Heavy (Stronger)</button>
+        </div>
+        <div class="seg" style="margin-top:6px;" id="realSeg">
+          <button class="active" onclick="setRealism(1.3, this)">Realism 1.3 (Balanced)</button>
+          <button onclick="setRealism(3.0, this)">Realism 3.0 (Detailed)</button>
+        </div>
+      </div>
+
+      <div>
+        <div class="sec-title">4. Zoom View inside Slider</div>
+        <div class="seg" id="viewSeg">
+          <button class="active" onclick="setView('face_uri', false, this)">Face Close-Up</button>
+          <button onclick="setView('cheek_uri', false, this)">200% Cheek Pores</button>
+          <button onclick="setView('edge_uri', false, this)">200% Eyes &amp; Lips</button>
+          <button onclick="setView('full_uri', true, this)">Full 9:16</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="stage-card">
+      <div class="stage-bar">
+        <strong id="compareTitle">Comparing...</strong>
+        <div class="seg" style="flex:0 0 auto;">
+          <button onclick="swapSides()">Swap Left / Right</button>
+          <button onclick="setSplit(50)">Center 50%</button>
+        </div>
+      </div>
+
+      <div class="stage-wrap">
+        <div class="stage" id="stage">
+          <img id="imgLeft" alt="Before"/>
+          <div id="rightWrap"><img id="imgRight" alt="After"/></div>
+          <div id="divider"></div>
+          <div id="knob">&lt; &gt;</div>
+          <div class="pill left" id="pillLeft">LEFT</div>
+          <div class="pill right" id="pillRight">RIGHT</div>
+          <div class="hint">Drag left and right to compare</div>
+        </div>
+      </div>
+
+      <div class="metrics-row" id="metricsRow"></div>
+    </div>
+  </div>
+
+  <div class="gallery-sec">
+    <div class="sec-title">All Rendered Outputs (Click any image to load on RIGHT)</div>
+    <div class="gallery" id="gallery"></div>
+  </div>
+</div>
 
 <script>
 const ENTRIES = {entries_json};
 const BY_ID = Object.fromEntries(ENTRIES.map(e => [e.id, e]));
+
+let leftId = "original";
+let rightModelKey = null;
+let rightExactId = null;
+let mode = "standard";
+let realism = 1.3;
 let viewKey = "face_uri";
 let splitPct = 50;
+
+const localEngines = [...new Set(ENTRIES.filter(e => e.group === "LOCAL").map(e => e.engine_key))];
+const officialRefs = ENTRIES.filter(e => e.group === "ENHANCOR OFFICIAL");
+
+if (localEngines.length > 0) {{
+  rightModelKey = localEngines[0];
+}} else if (officialRefs.length > 0) {{
+  rightExactId = officialRefs[0].id;
+}} else {{
+  rightExactId = "original";
+}}
+
+function resolveRight() {{
+  if (rightExactId && BY_ID[rightExactId]) return BY_ID[rightExactId];
+  const exact = ENTRIES.find(e => e.group === "LOCAL" && e.engine_key === rightModelKey && e.mode === mode && Math.abs(e.realism - realism) < 0.05);
+  if (exact) return exact;
+  return ENTRIES.find(e => e.group === "LOCAL" && e.engine_key === rightModelKey) || ENTRIES[0];
+}}
 
 function setSplit(pct) {{
   splitPct = Math.max(0, Math.min(100, pct));
@@ -192,25 +289,104 @@ function setSplit(pct) {{
   document.getElementById("knob").style.left = `${{splitPct}}%`;
 }}
 
-function syncStage() {{
-  const l = BY_ID[document.getElementById("selLeft").value];
-  const r = BY_ID[document.getElementById("selRight").value];
-  if (!l || !r) return;
+function renderSidebar() {{
+  const leftList = document.getElementById("leftList");
+  const leftItems = [
+    BY_ID["original"],
+    ...officialRefs,
+    ...localEngines.map(k => ENTRIES.find(e => e.group === "LOCAL" && e.engine_key === k && e.mode === mode && Math.abs(e.realism - realism) < 0.05) || ENTRIES.find(e => e.engine_key === k))
+  ].filter(Boolean);
+
+  leftList.innerHTML = leftItems.map(e => {{
+    const active = e.id === leftId ? "active-left" : "";
+    const tag = e.group === "ORIGINAL" ? "ORIGINAL" : (e.group === "ENHANCOR OFFICIAL" ? "PAID REF" : "LOCAL $0");
+    return `<button class="pick-btn ${{active}}" onclick="pickLeft('${{e.id}}')"><span>${{e.short_label}}</span><span class="tag-mini">${{tag}}</span></button>`;
+  }}).join("");
+
+  const rightList = document.getElementById("rightList");
+  const curRight = resolveRight();
+  const rightBtns = [];
+  for (const k of localEngines) {{
+    const sample = ENTRIES.find(e => e.group === "LOCAL" && e.engine_key === k && e.mode === mode && Math.abs(e.realism - realism) < 0.05) || ENTRIES.find(e => e.engine_key === k);
+    const active = (!rightExactId && rightModelKey === k) ? "active-right" : "";
+    rightBtns.push(`<button class="pick-btn ${{active}}" onclick="pickRightModel('${{k}}')"><span>${{sample.short_label}}</span><span class="tag-mini">${{sample.warm_s}}s · $0</span></button>`);
+  }}
+  for (const ref of officialRefs) {{
+    const active = (rightExactId === ref.id) ? "active-ref" : "";
+    rightBtns.push(`<button class="pick-btn ${{active}}" onclick="pickRightExact('${{ref.id}}')"><span>${{ref.short_label}}</span><span class="tag-mini">PAID REF</span></button>`);
+  }}
+  rightList.innerHTML = rightBtns.join("");
+}}
+
+function renderStage() {{
+  const l = BY_ID[leftId] || ENTRIES[0];
+  const r = resolveRight();
   document.getElementById("imgLeft").src = l[viewKey];
   document.getElementById("imgRight").src = r[viewKey];
-  document.getElementById("pillLeft").textContent = `${{l.group}}: ${{l.label}}`;
-  document.getElementById("pillRight").textContent = `${{r.group}}: ${{r.label}}`;
+  document.getElementById("pillLeft").textContent = `LEFT · ${{l.label}}`;
+  document.getElementById("pillRight").textContent = `RIGHT · ${{r.label}}`;
+  document.getElementById("compareTitle").textContent = `${{l.short_label}}  vs  ${{r.label}}`;
+
+  const simPct = v => v == null ? "n/a" : `${{(v * 100).toFixed(1)}}%`;
+  document.getElementById("metricsRow").innerHTML = `
+    <div class="mcard"><div class="k">RIGHT Speed</div><div class="v">${{r.warm_s > 0 ? r.warm_s + "s local" : "Cloud / Ref"}}</div></div>
+    <div class="mcard"><div class="k">RIGHT Peak VRAM</div><div class="v">${{r.vram_mib > 0 ? (r.vram_mib/1024).toFixed(1) + " GB" : "n/a"}}</div></div>
+    <div class="mcard"><div class="k">Identity Match (RIGHT vs Original)</div><div class="v">${{simPct(r.identity_cos)}}</div></div>
+    <div class="mcard"><div class="k">RIGHT Native Resolution</div><div class="v">${{r.native_dims}}</div></div>
+  `;
 }}
 
-function setView(key, btn) {{
-  viewKey = key;
-  ["vFace", "vCheek", "vEdge"].forEach(id => document.getElementById(id).classList.remove("active"));
+function renderGallery() {{
+  const gal = document.getElementById("gallery");
+  gal.innerHTML = ENTRIES.map(e => {{
+    const cls = e.group === "ORIGINAL" ? "gcard orig" : (e.group === "ENHANCOR OFFICIAL" ? "gcard ref" : "gcard local");
+    const sim = e.identity_cos == null ? "n/a" : `${{(e.identity_cos * 100).toFixed(1)}}%`;
+    const speed = e.warm_s > 0 ? `${{e.warm_s}}s · ${{(e.vram_mib/1024).toFixed(1)}}GB · $0` : e.group;
+    return `<div class="${{cls}}">
+      <div class="gtag" title="${{e.label}}">${{e.label}}</div>
+      <img class="thumb" src="${{e.face_uri}}" onclick="pickRightExact('${{e.id}}')" title="Load on RIGHT"/>
+      <div class="gcrops">
+        <img src="${{e.cheek_uri}}" onclick="pickRightExact('${{e.id}}'); setView('cheek_uri', false, document.querySelectorAll('#viewSeg button')[1])" title="200% cheek pores"/>
+        <img src="${{e.edge_uri}}" onclick="pickRightExact('${{e.id}}'); setView('edge_uri', false, document.querySelectorAll('#viewSeg button')[2])" title="200% eye + lip edge"/>
+      </div>
+      <div class="gmeta">${{speed}} · ID ${{sim}} · ${{e.native_dims}}</div>
+      <div class="gacts">
+        <button onclick="pickLeft('${{e.id}}')">Set LEFT</button>
+        <button onclick="pickRightExact('${{e.id}}')">Set RIGHT</button>
+      </div>
+    </div>`;
+  }}).join("");
+}}
+
+function pickLeft(id) {{ leftId = id; renderSidebar(); renderStage(); window.scrollTo({{top:0, behavior:"smooth"}}); }}
+function pickRightModel(key) {{ rightModelKey = key; rightExactId = null; renderSidebar(); renderStage(); }}
+function pickRightExact(id) {{ rightExactId = id; renderSidebar(); renderStage(); window.scrollTo({{top:0, behavior:"smooth"}}); }}
+function setMode(m, btn) {{
+  mode = m; rightExactId = null;
+  document.querySelectorAll("#modeSeg button").forEach(b => b.classList.remove("active"));
   btn.classList.add("active");
-  syncStage();
+  renderSidebar(); renderStage();
 }}
-
-function pickLeft(id) {{ document.getElementById("selLeft").value = id; syncStage(); window.scrollTo({{top:0, behavior:"smooth"}}); }}
-function pickRight(id) {{ document.getElementById("selRight").value = id; syncStage(); window.scrollTo({{top:0, behavior:"smooth"}}); }}
+function setRealism(r, btn) {{
+  realism = r; rightExactId = null;
+  document.querySelectorAll("#realSeg button").forEach(b => b.classList.remove("active"));
+  btn.classList.add("active");
+  renderSidebar(); renderStage();
+}}
+function setView(key, isPortrait, btn) {{
+  viewKey = key;
+  document.getElementById("stage").classList.toggle("portrait", isPortrait);
+  document.querySelectorAll("#viewSeg button").forEach(b => b.classList.remove("active"));
+  if (btn) btn.classList.add("active");
+  renderStage();
+}}
+function swapSides() {{
+  const r = resolveRight();
+  const oldL = leftId;
+  leftId = r.id;
+  rightExactId = oldL;
+  renderSidebar(); renderStage();
+}}
 
 const stage = document.getElementById("stage");
 let dragging = false;
@@ -223,20 +399,17 @@ stage.addEventListener("mousedown", e => {{ dragging = true; updateFromEvent(e);
 window.addEventListener("mousemove", e => {{ if (dragging) updateFromEvent(e); }});
 window.addEventListener("mouseup", () => dragging = false);
 stage.addEventListener("touchstart", e => {{ dragging = true; updateFromEvent(e); }});
-window.addEventListener("touchmove", e => {{ if (dragging) updateFromEvent(e); }});
-window.addEventListener("touchend", () => dragging = false);
+stage.addEventListener("touchmove", e => {{ if (dragging) updateFromEvent(e); }});
+stage.addEventListener("touchend", () => dragging = false);
 
-// Default: Enhancor Official on LEFT vs first local Standard r1.3 on RIGHT.
-const firstRef = ENTRIES.find(e => e.group === "ENHANCOR OFFICIAL") || ENTRIES[0];
-const firstLocal = ENTRIES.find(e => e.group === "LOCAL" && e.id.includes("standard_r1.3")) || ENTRIES[ENTRIES.length - 1];
-document.getElementById("selLeft").value = firstRef.id;
-document.getElementById("selRight").value = firstLocal.id;
+renderSidebar();
+renderStage();
+renderGallery();
 setSplit(50);
-syncStage();
 </script>
 </body></html>"""
     out_path.write_text(doc, encoding="utf-8")
-    print(f"[head2head] Wrote interactive comparison harness -> {out_path} ({out_path.stat().st_size // 1024} KB)", flush=True)
+    print(f"[studio] Wrote Comparison Studio -> {out_path} ({out_path.stat().st_size // 1024} KB)", flush=True)
 
 
 def main() -> int:
@@ -271,44 +444,34 @@ def main() -> int:
     labels_o = parser.parse(o_work_u8)
     pil_crop = Image.fromarray(o_work_u8)
 
-    entries: List[Dict[str, Any]] = [
-        _make_entry(
-            "original",
-            "ORIGINAL",
-            "source.jpg",
-            "Unedited input",
-            orig_full,
-            orig_full,
-            crop_box,
-            labels_o,
-            analyzer,
-            f"{iw}x{ih}",
-        )
-    ]
+    entries_by_id: Dict[str, Dict[str, Any]] = {}
+    if ENTRIES_JSON.is_file():
+        try:
+            for item in json.loads(ENTRIES_JSON.read_text(encoding="utf-8")):
+                entries_by_id[item["id"]] = item
+        except Exception:
+            pass
 
-    # Add all official Enhancor reference outputs from enhancor-samples/.
+    entries_by_id["original"] = _make_entry(
+        "original", "ORIGINAL", "original", "Original (source.jpg)", "Original (source.jpg)",
+        "", 0.0, 0.0, 0.0, 0.0, orig_full, orig_full, crop_box, labels_o, analyzer, f"{iw}x{ih}",
+    )
+
     for p in sorted(SAMPLES_DIR.iterdir()):
         if not p.is_file() or p.name.lower() == "source.jpg":
             continue
         if p.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp"):
             continue
-        print(f"[head2head] Loading Enhancor Official reference: {p.name}", flush=True)
-        ref_rgb = _load_rgb(p)
-        rh, rw = ref_rgb.shape[:2]
-        entries.append(
-            _make_entry(
-                f"enhancor_{p.stem}",
-                "ENHANCOR OFFICIAL",
-                p.name,
-                "Paid Enhancor output",
-                ref_rgb,
-                orig_full,
-                crop_box,
-                labels_o,
-                analyzer,
-                f"{rw}x{rh}",
+        eid = f"enhancor_{p.stem}"
+        if eid not in entries_by_id:
+            print(f"[studio] Loading Enhancor Official sample: {p.name}", flush=True)
+            ref_rgb = _load_rgb(p)
+            rh, rw = ref_rgb.shape[:2]
+            entries_by_id[eid] = _make_entry(
+                eid, "ENHANCOR OFFICIAL", "enhancor_official",
+                f"Enhancor Official · {p.name}", f"Enhancor: {p.name}",
+                "", 0.0, 0.0, 0.0, 0.0, ref_rgb, orig_full, crop_box, labels_o, analyzer, f"{rw}x{rh}",
             )
-        )
 
     if not args.skip_gpu:
         import torch
@@ -317,11 +480,12 @@ def main() -> int:
             if ekey not in ALL_ENGINES:
                 continue
             eng = ALL_ENGINES[ekey]()
-            print(f"\n[head2head] Loading local engine: {eng.label}", flush=True)
+            fname = FRIENDLY_ENGINE_NAMES.get(ekey, eng.label)
+            print(f"\n[studio] Loading local model: {fname}", flush=True)
             try:
                 eng.load()
             except Exception as exc:
-                print(f"[head2head] Skip {ekey} (load failed): {exc}", flush=True)
+                print(f"[studio] Skip {ekey} (load failed): {exc}", flush=True)
                 continue
             try:
                 for mode in args.modes:
@@ -335,7 +499,7 @@ def main() -> int:
                         diff_u8 = np.array(diff_pil.convert("RGB"))
                         if diff_u8.shape[:2] != (S, S):
                             diff_u8 = cv2.resize(diff_u8, (S, S), interpolation=cv2.INTER_LANCZOS4)
-                        warm_s = round(time.perf_counter() - t0, 2)
+                        warm_s = round(time.perf_counter() - t0, 1)
                         vram = round(torch.cuda.max_memory_allocated() / (1024**2), 0) if torch.cuda.is_available() else 0
                         aligned_f32, al = ecc_align(o_work_f32, diff_u8.astype(np.float32))
                         labels_e = parser.parse(np.clip(aligned_f32, 0, 255).astype(np.uint8))
@@ -345,28 +509,24 @@ def main() -> int:
                         )
                         out_png = SAMPLES_OUT / f"source_{ekey}_{rk}_t0.37.png"
                         Image.fromarray(out_u8).save(out_png)
-                        entries.append(
-                            _make_entry(
-                                f"local_{ekey}_{rk}",
-                                "LOCAL",
-                                f"{eng.label} · {rk}",
-                                f"$0 · {warm_s}s · {vram:.0f}MiB · recomp {recomp_ms}ms",
-                                out_u8,
-                                orig_full,
-                                crop_box,
-                                labels_o,
-                                analyzer,
-                                f"{iw}x{ih}",
-                            )
+                        eid = f"local_{ekey}_{rk}"
+                        entries_by_id[eid] = _make_entry(
+                            eid, "LOCAL", ekey,
+                            f"{fname} · {mode.title()} r={realism}", fname,
+                            mode, realism, warm_s, vram, recomp_ms,
+                            out_u8, orig_full, crop_box, labels_o, analyzer, f"{iw}x{ih}",
                         )
-                        print(f"[head2head] {ekey} {rk}: {warm_s}s, {vram:.0f}MiB, align={al}", flush=True)
+                        print(f"[studio] {ekey} {rk}: {warm_s}s, {vram:.0f}MiB, align={al}", flush=True)
             except Exception as exc:
-                print(f"[head2head] {ekey} error: {exc}\n{traceback.format_exc()[-500:]}", flush=True)
+                print(f"[studio] {ekey} error: {exc}\n{traceback.format_exc()[-500:]}", flush=True)
             finally:
                 eng.unload()
 
-    STATE_JSON.write_text(json.dumps({"source_dims": f"{iw}x{ih}", "count": len(entries)}, indent=2), encoding="utf-8")
-    build_html(entries, f"{iw}x{ih}", REPORT_OUT)
+    # Deterministic clean ordering: Original -> Enhancor Official -> Local engines.
+    order_rank = {"ORIGINAL": 0, "ENHANCOR OFFICIAL": 1, "LOCAL": 2}
+    ordered = sorted(entries_by_id.values(), key=lambda e: (order_rank.get(e["group"], 9), e["id"]))
+    ENTRIES_JSON.write_text(json.dumps(ordered), encoding="utf-8")
+    build_html(ordered, f"{iw}x{ih}", REPORT_OUT)
     return 0
 
 

@@ -34,6 +34,7 @@ HF_HUB_DIR = ROOT_DIR / "hf_cache" / "hub"
 HF_XET_DIR = ROOT_DIR / "hf_cache" / "xet"
 HF_TOKEN_FILE = ROOT_DIR / "hf_cache" / "token"
 REPORT_PATH = ROOT_DIR / "bakeoff" / "report.html"
+STUDIO_PATH = ROOT_DIR / "bakeoff" / "enhancor_head_to_head.html"
 
 
 def _has_saved_hf_token() -> bool:
@@ -299,6 +300,7 @@ class BakeoffController:
                 "hf_token_set": _has_saved_hf_token(),
                 "report_exists": REPORT_PATH.is_file(),
                 "report_path": str(REPORT_PATH),
+                "studio_exists": STUDIO_PATH.is_file(),
                 "gpu": _gpu_snapshot(),
                 "disk": _disk_snapshot(),
                 "engines": engines,
@@ -575,7 +577,8 @@ HTML_PAGE = """<!doctype html>
     <div class="controls">
       <button class="primary" id="startBtn" onclick="startBakeoff()">Resume / Start</button>
       <button class="warn" id="pauseBtn" onclick="pauseBakeoff()" disabled>Pause Now</button>
-      <button class="good" id="reportBtn" onclick="openReport()">Open Report</button>
+      <button class="good" id="studioBtn" onclick="openStudio()">Open Studio</button>
+      <button class="good" id="reportBtn" onclick="openReport()">Open Full Report</button>
       <input type="password" id="hfToken" placeholder="Optional free HF_TOKEN (saved locally)"/>
       <label class="chk"><input type="checkbox" id="disableXet" checked/> Plain HTTP resume (recommended)</label>
     </div>
@@ -620,9 +623,13 @@ async function pauseBakeoff() {
   poll();
 }
 
+function openStudio() {
+  window.open("/studio", "_blank");
+}
+
 async function openReport() {
-  const res = await api("/api/report", {});
-  document.getElementById("msgBar").textContent = res.message || "";
+  document.getElementById("msgBar").textContent = "Opening report in new tab...";
+  window.open("/report", "_blank");
 }
 
 function render(s) {
@@ -635,7 +642,8 @@ function render(s) {
   const running = s.state === "running";
   document.getElementById("startBtn").disabled = running;
   document.getElementById("pauseBtn").disabled = !running;
-  document.getElementById("reportBtn").disabled = !s.engines.some(e => e.done);
+  document.getElementById("studioBtn").disabled = !s.studio_exists;
+  document.getElementById("reportBtn").disabled = !s.report_exists;
 
   if (firstLoad) {
     selected = new Set(s.engines.filter(e => !e.done).map(e => e.key));
@@ -709,6 +717,22 @@ def make_handler(ctrl: BakeoffController):
                 return
             if self.path == "/api/status":
                 self._send_json(ctrl.snapshot())
+                return
+            if self.path == "/report" and REPORT_PATH.is_file():
+                raw = REPORT_PATH.read_bytes()
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+            if self.path == "/studio" and STUDIO_PATH.is_file():
+                raw = STUDIO_PATH.read_bytes()
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
                 return
             self.send_error(HTTPStatus.NOT_FOUND)
 
