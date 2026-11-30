@@ -366,11 +366,23 @@ def render_showcase_html(
   .bridge-grid {{ display:grid; grid-template-columns:1.1fr 1fr; gap:16px; align-items:start; }}
   @media (max-width: 960px) {{ .bridge-grid {{ grid-template-columns:1fr; }} }}
   .bridge-box {{ background:var(--card); border:1px solid var(--border); border-radius:10px; padding:12px; display:flex; flex-direction:column; gap:10px; }}
-  .dropzone {{
-    border:1.5px dashed var(--border-hi); border-radius:10px; padding:12px;
-    text-align:center; font-size:12px; color:var(--dim); cursor:pointer; background:#0d0d12;
+  .drop-pair {{ display:grid; grid-template-columns:1fr 1fr; gap:10px; }}
+  @media (max-width: 600px) {{ .drop-pair {{ grid-template-columns:1fr; }} }}
+  .drop-slot {{
+    border:1.5px dashed var(--border-hi); border-radius:10px; padding:10px;
+    cursor:pointer; background:#0d0d12; display:flex; align-items:center; gap:10px;
+    transition:border-color 0.15s, background 0.15s;
   }}
-  .dropzone:hover, .dropzone.over {{ border-color:var(--blue-hi); color:#fff; background:#12172a; }}
+  .drop-slot.left-slot {{ border-color:#2563eb; }}
+  .drop-slot.right-slot {{ border-color:#16a34a; }}
+  .drop-slot:hover, .drop-slot.over {{ background:#151824; border-style:solid; }}
+  .drop-slot img {{ width:44px; height:44px; border-radius:6px; object-fit:cover; border:1px solid var(--border); flex-shrink:0; }}
+  .drop-meta {{ min-width:0; display:flex; flex-direction:column; gap:2px; }}
+  .drop-title {{ font-size:12px; font-weight:700; white-space:nowrap; }}
+  .left-slot .drop-title {{ color:#93c5fd; }}
+  .right-slot .drop-title {{ color:#86efac; }}
+  .drop-sub {{ font-size:11px; color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }}
+  .drop-cta {{ font-size:10.5px; color:var(--muted); white-space:nowrap; }}
   .row-inline {{ display:flex; flex-wrap:wrap; gap:8px; align-items:center; }}
   .row-inline input[type=text], .row-inline select {{
     background:#0d0d12; color:var(--text); border:1px solid var(--border);
@@ -534,22 +546,30 @@ def render_showcase_html(
   <div class="bridge-drawer" id="bridgeDrawer">
     <div class="bridge-grid">
       <div class="bridge-box">
-        <div class="sec-title" style="margin:0;">Upload Your Own Images to Compare (100% In-Browser · Zero Cloud)</div>
-        <div class="dropzone" id="customDrop" onclick="document.getElementById('customFileIn').click()">
-          Drop any PNG / JPG / WebP here or click to upload · Compare against preloaded models or another upload
-          <input id="customFileIn" type="file" accept="image/*" multiple style="display:none" onchange="handleCustomFiles(this.files)"/>
+        <div class="sec-title" style="margin:0;">Upload Your Own Photos (100% In-Browser · Zero Cloud)</div>
+        <div class="drop-pair">
+          <div class="drop-slot left-slot" id="dropLeft" onclick="document.getElementById('fileLeft').click()">
+            <img id="slotLeftImg" alt="Left"/>
+            <div class="drop-meta">
+              <div class="drop-title">LEFT · Before / Original</div>
+              <div class="drop-sub" id="slotLeftName">Original (source.jpg)</div>
+              <div class="drop-cta">Click or drop photo here</div>
+            </div>
+            <input id="fileLeft" type="file" accept="image/*" style="display:none" onchange="handleSlotFile('left', this.files)"/>
+          </div>
+          <div class="drop-slot right-slot" id="dropRight" onclick="document.getElementById('fileRight').click()">
+            <img id="slotRightImg" alt="Right"/>
+            <div class="drop-meta">
+              <div class="drop-title">RIGHT · After / Enhanced</div>
+              <div class="drop-sub" id="slotRightName">FLUX.2 klein 4B</div>
+              <div class="drop-cta">Click or drop photo here</div>
+            </div>
+            <input id="fileRight" type="file" accept="image/*" style="display:none" onchange="handleSlotFile('right', this.files)"/>
+          </div>
         </div>
         <div class="row-inline">
-          <span style="font-size:12px;color:var(--dim);">Load upload into:</span>
-          <select id="uploadTarget">
-            <option value="right">RIGHT Side (Inspect / Diff)</option>
-            <option value="left">LEFT Side (Baseline)</option>
-            <option value="both">LEFT = 1st file, RIGHT = 2nd file</option>
-          </select>
           <button class="btn-sec" id="autoAlignBtn" onclick="autoAlignViaBridge()" title="Uses local GPU bridge 5-point landmarks + ECC">Auto-Align RIGHT to LEFT</button>
-        </div>
-        <div style="font-size:11.5px;color:var(--muted);">
-          Tip: Upload any image, click <b>Difference Blend</b>, and dial Gain up to 8x to inspect every pore delta.
+          <span style="font-size:11.5px;color:var(--muted);">Then click <b>Difference Blend</b> (or press <code>D</code>) to compare pixel-for-pixel.</span>
         </div>
       </div>
 
@@ -1003,31 +1023,29 @@ function addCustomEntry(name, dataUri, w, h, targetSide) {{
   return ent;
 }}
 
-function handleCustomFiles(fileList) {{
-  const files = Array.from(fileList || []);
-  if (!files.length) return;
-  const tgt = document.getElementById("uploadTarget").value;
-  files.forEach((file, idx) => {{
-    const reader = new FileReader();
-    reader.onload = ev => {{
-      const uri = ev.target.result;
-      const im = new Image();
-      im.onload = () => {{
-        const side = tgt === "both" ? (idx === 0 ? "left" : "right") : tgt;
-        addCustomEntry(file.name, uri, im.naturalWidth, im.naturalHeight, side);
-      }};
-      im.src = uri;
+function handleSlotFile(side, fileList) {{
+  const file = (fileList && fileList[0]) || null;
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = ev => {{
+    const uri = ev.target.result;
+    const im = new Image();
+    im.onload = () => {{
+      addCustomEntry(file.name, uri, im.naturalWidth, im.naturalHeight, side);
     }};
-    reader.readAsDataURL(file);
-  }});
+    im.src = uri;
+  }};
+  reader.readAsDataURL(file);
 }}
 
-const dz = document.getElementById("customDrop");
-dz.addEventListener("dragover", e => {{ e.preventDefault(); dz.classList.add("over"); }});
-dz.addEventListener("dragleave", () => dz.classList.remove("over"));
-dz.addEventListener("drop", e => {{
-  e.preventDefault(); dz.classList.remove("over");
-  handleCustomFiles(e.dataTransfer.files);
+[["dropLeft", "left"], ["dropRight", "right"]].forEach(([elId, side]) => {{
+  const el = document.getElementById(elId);
+  el.addEventListener("dragover", e => {{ e.preventDefault(); el.classList.add("over"); }});
+  el.addEventListener("dragleave", () => el.classList.remove("over"));
+  el.addEventListener("drop", e => {{
+    e.preventDefault(); el.classList.remove("over");
+    handleSlotFile(side, e.dataTransfer.files);
+  }});
 }});
 
 function getBridgeBase() {{
@@ -1252,6 +1270,10 @@ function renderStage() {{
   const r = resolveRight();
   document.getElementById("imgLeft").src = l[viewKey] || l.face_uri;
   document.getElementById("imgRight").src = r[viewKey] || r.face_uri;
+  document.getElementById("slotLeftImg").src = l.face_uri;
+  document.getElementById("slotRightImg").src = r.face_uri;
+  document.getElementById("slotLeftName").textContent = l.short_label;
+  document.getElementById("slotRightName").textContent = r.short_label;
   document.getElementById("pillLeft").textContent = `LEFT · ${{l.label}}`;
   document.getElementById("pillRight").textContent = `RIGHT · ${{r.label}}`;
   document.getElementById("compareTitle").textContent = `${{l.short_label}}  vs  ${{r.label}}`;
