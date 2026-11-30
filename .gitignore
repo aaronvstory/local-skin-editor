@@ -24,6 +24,10 @@ bakeoff/faces.local.json
 bakeoff/out/
 bakeoff/results/
 bakeoff/report.html
+bakeoff/enhancor_head_to_head.html
+bakeoff/samples_out/
+enhancor-samples/
+*.zip
 *.png
 *.jpg
 *.jpeg
