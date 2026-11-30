@@ -2,7 +2,7 @@
 // Spawns the on-demand Python engine on a free loopback port, waits for /v1/health,
 // opens the dark studio UI, and cleans up the child tree on exit with zero orphans.
 
-const { app, BrowserWindow, dialog, shell } = require("electron");
+const { app, BrowserWindow, dialog, nativeImage, shell } = require("electron");
 const { spawn } = require("child_process");
 const crypto = require("crypto");
 const http = require("http");
@@ -187,11 +187,28 @@ async function createWindow() {
   process.env.LOCAL_SKIN_ENGINE_URL = engineUrl;
   process.env.LOCAL_SKIN_DESKTOP_TOKEN = sessionToken;
 
-  const iconPath = path.join(
-    __dirname,
-    "assets",
-    process.platform === "win32" ? "icon.ico" : "icon.png"
-  );
+  if (process.platform === "win32") {
+    app.setAppUserModelId("com.aaronvstory.localskineditor");
+  }
+
+  // Load icon from real unpacked filesystem path (Windows BrowserWindow cannot read .ico inside app.asar).
+  const iconFile = process.platform === "win32" ? "icon.ico" : "icon.png";
+  const iconCandidates = [
+    process.resourcesPath ? path.join(process.resourcesPath, "assets", iconFile) : null,
+    path.join(__dirname, "assets", iconFile),
+    process.resourcesPath ? path.join(process.resourcesPath, "assets", "icon.png") : null,
+    path.join(__dirname, "assets", "icon.png"),
+  ].filter(Boolean);
+  let appIcon;
+  for (const cand of iconCandidates) {
+    if (fs.existsSync(cand)) {
+      const img = nativeImage.createFromPath(cand);
+      if (!img.isEmpty()) {
+        appIcon = img;
+        break;
+      }
+    }
+  }
 
   mainWindow = new BrowserWindow({
     width: 1440,
@@ -200,7 +217,7 @@ async function createWindow() {
     minHeight: 700,
     backgroundColor: "#0a0a09",
     title: "Local Skin Studio",
-    icon: fs.existsSync(iconPath) ? iconPath : undefined,
+    icon: appIcon,
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
@@ -208,6 +225,9 @@ async function createWindow() {
       nodeIntegration: false,
     },
   });
+  if (appIcon && process.platform === "win32") {
+    mainWindow.setIcon(appIcon);
+  }
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     shell.openExternal(url);

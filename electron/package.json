@@ -44,6 +44,11 @@
         "from": "../engine",
         "to": "engine",
         "filter": ["**/*.py"]
+      },
+      {
+        "from": "assets",
+        "to": "assets",
+        "filter": ["icon.ico", "icon.png"]
       }
     ],
     "win": {
