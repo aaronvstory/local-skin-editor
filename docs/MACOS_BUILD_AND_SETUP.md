@@ -1,6 +1,6 @@
 # macOS Apple Silicon build and setup guide
 
-This guide builds the native macOS desktop app (`Local Skin Editor.app` and `.dmg`) and connects it to `selfie-gen-ultimate` (`v5.16`) on Apple Silicon (`M1 Pro 16 GB` or newer).
+This guide builds the native macOS desktop app (`Local Skin Editor.app`, `.dmg`, `.zip`) and connects it to `selfie-gen-ultimate` (`v5.18`) on Apple Silicon (`M1 Pro 16 GB` or newer).
 
 ## Prerequisites
 - macOS on Apple Silicon (`arm64`, 16 GB unified memory minimum)
@@ -47,9 +47,10 @@ npm run dist:mac
 ```
 
 - Built artifacts land in `electron/dist/`:
-  - `Local Skin Editor-1.0.0-arm64.dmg`
-  - `Local Skin Editor-1.0.0-arm64-mac.zip`
+  - `LocalSkinEditor-1.3.0-mac-arm64.dmg`
+  - `LocalSkinEditor-1.3.0-mac-arm64.zip`
   - `mac-arm64/Local Skin Editor.app`
+- Built-in auto-updater: installed `.app` bundles check GitHub Releases (`aaronvstory/local-skin-editor`) automatically at launch and daily, then download, verify, swap `.app` atomically, remove quarantine, and relaunch.
 
 ## Step 4: Install and open `Local Skin Editor.app`
 ```bash
@@ -58,19 +59,20 @@ open -a "Local Skin Editor"
 ```
 
 - The app starts with `0 MiB` model memory loaded.
-- Open the `Models & GPU` tab to inspect hardware telemetry, model specs, and download progress.
+- Open the `Models` tab to inspect hardware telemetry, app build number, auto-updater, model specs, and download progress.
 - You can also run `./launch_studio.command` directly at any time.
 
-## Step 5: Sync and launch `selfie-gen-ultimate` (`v5.17`)
+## Step 5: Sync and launch `selfie-gen-ultimate` (`v5.18`)
 ```bash
 cd ~/claude/selfie-gen-ultimate
 git fetch origin
 git pull --ff-only origin main
 ```
 
-- `selfie-gen-ultimate` `v5.17` connects to `~/claude/local-skin-editor/.venv-macos/bin/python` automatically on demand.
+- `selfie-gen-ultimate` `v5.18` connects to `~/claude/local-skin-editor/.venv-macos/bin/python` automatically on demand.
 - If `local-skin-editor` lives in a custom path, export `LOCAL_SKIN_EDITOR_DIR=/path/to/local-skin-editor` or set `local_skin_editor_dir` in `kling_config.json`.
 - Verify the integration:
+  - Step 2 Selfie, AI Studio (Edit + Naturalify), and Batch include `FLUX.2 klein 4B (Local GPU)` (`$0 local`, zero API key).
   - AI Studio shows `SKIN EDITOR (LOCAL · $0)`.
   - Expand pickers (Step 1, Step 3, AI Studio, Batch) show `Local FLUX.2 Klein Expand (free, GPU)`.
   - Batch mode includes optional `selfie_skin_local` (OFF by default).
