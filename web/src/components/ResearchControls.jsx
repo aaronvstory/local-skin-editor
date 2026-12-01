@@ -1,5 +1,19 @@
 import React, { useState } from "react";
 import { ChevronDown, ChevronRight, FolderPlus, SlidersHorizontal, Sparkles } from "lucide-react";
+import {
+  DETAIL_LORA_IDS,
+  EDIT_LOOKS,
+  LORA_PORE_THRESHOLD,
+  SKIN_LOOKS,
+  findDetailLora,
+  idToLock,
+  lockLabel,
+  lockToId,
+  matchLook,
+  poreLabel,
+  poreToSigma,
+  sigmaToPore,
+} from "../skinLooks.js";
 
 export default function ResearchControls({
   mode = "skin", // "skin" | "edit"
@@ -42,97 +56,75 @@ export default function ResearchControls({
       </p>
     ) : null;
 
-  // Pick the best installed detail LoRA compatible with the active model (for Crisp Pores preset)
-  const preferredDetailLora =
-    loras.find(
-      (lr) =>
-        lr.installed &&
-        (lr.compatible_models || []).includes(selectedModel) &&
-        ["hf_f2k_4b_consist"].includes(lr.id)
-    ) || null;
+  const detailLora = findDetailLora(loras, selectedModel);
 
-  const activeSimplePreset = (() => {
-    if (mode === "skin") {
-      if (loraId || (sigmaLieEnabled && !idGuidanceEnabled && sigmaLieFactor <= -0.06)) return "crisp";
-      if (idGuidanceEnabled && idGuidanceStrength >= 0.32) return "fidelity";
-      return "natural";
-    }
-    if (supportsId && idGuidanceEnabled && idGuidanceStrength >= 0.25) return "strict";
-    return "camera";
-  })();
+  // ── SIMPLE MODE (Default): two plain dials + named chips that move them ──
+  if (!advancedMode) {
+    const isSkin = mode === "skin";
+    const looks = (isSkin ? SKIN_LOOKS : EDIT_LOOKS).filter((l) => supportsId || (isSkin ? l.key !== "likeness" : l.lock === 0));
+    const pore = sigmaLieEnabled ? sigmaToPore(sigmaLieFactor) : -100; // Sigma-Lie off matches no named look
+    const lock = supportsId ? idToLock(idGuidanceEnabled, idGuidanceStrength) : 0;
+    // Without ID Lock (MLX on Mac) only the pore dial tells the looks apart.
+    const active = supportsId
+      ? matchLook(looks, isSkin ? pore : 0, lock)
+      : matchLook(looks.map((l) => ({ ...l, lock: 0 })), isSkin ? pore : 0, 0);
+    const activeLook = looks.find((l) => l.key === active);
 
-  const applySimplePreset = (presetKey) => {
-    if (mode === "skin") {
-      if (presetKey === "natural") {
-        onToggleSigmaLie(true);
-        onChangeSigmaLieFactor(-0.05);
-        onToggleIdGuidance(true);
-        onChangeIdGuidanceStrength(0.25);
-        onChangeIdGuidanceEnd(0.75);
-        onChangeLoraId("");
-      } else if (presetKey === "crisp") {
-        onToggleSigmaLie(true);
-        onChangeSigmaLieFactor(-0.07);
-        onToggleIdGuidance(false);
-        if (preferredDetailLora) {
-          onChangeLoraId(preferredDetailLora.id);
-          onChangeLoraScale(preferredDetailLora.default_weight || 0.65);
-        } else {
-          onChangeLoraId("");
-        }
-      } else if (presetKey === "fidelity") {
-        onToggleSigmaLie(true);
-        onChangeSigmaLieFactor(-0.04);
-        onToggleIdGuidance(true);
-        onChangeIdGuidanceStrength(0.35);
-        onChangeIdGuidanceEnd(0.8);
+    const setPore = (p) => {
+      onToggleSigmaLie(true);
+      onChangeSigmaLieFactor(poreToSigma(p));
+      // The detail LoRA follows the pore dial; a LoRA picked by hand in Advanced is left alone.
+      if (detailLora && p >= LORA_PORE_THRESHOLD && !loraId) {
+        onChangeLoraId(detailLora.id);
+        onChangeLoraScale(detailLora.default_weight || 0.65);
+      } else if (p < LORA_PORE_THRESHOLD && DETAIL_LORA_IDS.includes(loraId)) {
+        // Also when this model has no detail LoRA: do not carry one over from another model.
         onChangeLoraId("");
       }
-      return;
-    }
-    if (presetKey === "camera") {
-      onToggleSigmaLie(true);
-      onChangeSigmaLieFactor(-0.05);
-      onToggleIdGuidance(false);
-      onChangeLoraId("");
-    } else if (presetKey === "strict") {
-      onToggleSigmaLie(true);
-      onChangeSigmaLieFactor(-0.05);
-      onToggleIdGuidance(true);
-      onChangeIdGuidanceStrength(0.3);
-      onChangeIdGuidanceEnd(0.75);
-      onChangeLoraId("");
-    }
-  };
+    };
+    const setLock = (q) => {
+      const id = lockToId(q);
+      onToggleIdGuidance(id.enabled);
+      if (id.enabled) {
+        onChangeIdGuidanceStrength(id.strength);
+        onChangeIdGuidanceEnd(id.end);
+      }
+    };
+    const applyLook = (l) => {
+      if (isSkin) setPore(l.pore);
+      else {
+        onToggleSigmaLie(true);
+        onChangeSigmaLieFactor(-0.05);
+      }
+      if (supportsId) setLock(l.lock);
+    };
 
-  // ── SIMPLE MODE (Default): Clean 1-click presets, zero jargon ──
-  if (!advancedMode) {
-    const presetList =
-      mode === "skin"
-        ? [
-            ["natural", "Natural Camera", "Balanced pores and locked likeness"],
-            [
-              "crisp",
-              "Crisp Pores",
-              preferredDetailLora
-                ? `Stronger skin texture with ${preferredDetailLora.label}`
-                : "Stronger skin texture and micro-detail",
-            ],
-            ["fidelity", "Max Fidelity", "Strictest face lock with gentle pores"],
-          ]
-        : [
-            ["camera", "Real Camera", "Candid natural smartphone look"],
-            ["strict", "Strict Identity", "Hold reference facial geometry tighter"],
-          ];
-    // These two presets only change ID Lock settings; offer them only where ID Lock runs.
-    const shownPresets = presetList.filter(([key]) => supportsId || (key !== "fidelity" && key !== "strict"));
+    const dial = (label, value, text, onChange, disabled = false) => (
+      <div className={disabled ? "opacity-40" : ""}>
+        <div className="mb-1 flex items-center justify-between text-[12px]">
+          <span className="text-[#c8c3b8] whitespace-nowrap">{label}</span>
+          <span className="font-mono-num text-[11px] text-[#f5f1e8] whitespace-nowrap">{text}</span>
+        </div>
+        <input
+          type="range"
+          min="0"
+          max="100"
+          step="1"
+          value={value}
+          disabled={disabled}
+          onChange={(e) => onChange(Number(e.target.value))}
+          style={{ "--pct": `${value}%` }}
+          className="studio-slider"
+        />
+      </div>
+    );
 
     return (
       <div className="flex flex-col gap-2.5 p-4">
         <div className="flex items-center justify-between gap-2">
           <span className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#a8a296] whitespace-nowrap">
             <Sparkles className="h-3 w-3 text-[#dfa958]" />
-            <span>Look Preset</span>
+            <span>Look</span>
           </span>
           {curSpec && (
             <span className="truncate font-mono-num text-[10.5px] text-[#bdb7aa]" title={curSpec.label}>
@@ -141,26 +133,36 @@ export default function ResearchControls({
           )}
         </div>
 
-        <div className={`grid gap-1.5 ${shownPresets.length === 3 ? "grid-cols-3" : "grid-cols-2"}`}>
-          {shownPresets.map(([k, lbl, tip]) => {
-            const active = activeSimplePreset === k;
-            return (
-              <button
-                key={k}
-                type="button"
-                onClick={() => applySimplePreset(k)}
-                title={tip}
-                className={`rounded-lg border px-2 py-2 text-center text-[11.5px] font-medium whitespace-nowrap cursor-pointer transition-[background-color,border-color,color] duration-150 ${
-                  active
-                    ? "border-[#dfa958]/60 bg-[#dfa958]/16 text-[#f5dca8]"
-                    : "border-white/[0.08] bg-[#171715] text-[#c7c1b4] hover:border-white/[0.16] hover:text-[#f5f1e8]"
-                }`}
-              >
-                {lbl}
-              </button>
-            );
-          })}
+        <div className={`grid gap-1.5 ${looks.length === 3 ? "grid-cols-3" : looks.length === 2 ? "grid-cols-2" : "grid-cols-1"}`}>
+          {looks.map((l) => (
+            <button
+              key={l.key}
+              type="button"
+              onClick={() => applyLook(l)}
+              title={l.tip}
+              className={`truncate rounded-lg border px-2 py-1.5 text-center text-[11.5px] font-medium whitespace-nowrap cursor-pointer transition-[background-color,border-color,color] duration-150 ${
+                active === l.key
+                  ? "border-[#dfa958]/60 bg-[#dfa958]/16 text-[#f5dca8]"
+                  : "border-white/[0.08] bg-[#171715] text-[#c7c1b4] hover:border-white/[0.16] hover:text-[#f5f1e8]"
+              }`}
+            >
+              {l.label}
+            </button>
+          ))}
         </div>
+        <p className="truncate text-[10.5px] text-[#969084]" title={activeLook?.tip}>
+          {activeLook ? activeLook.tip : "Custom mix · chips are starting points"}
+        </p>
+
+        {isSkin &&
+          dial(
+            "Pore detail",
+            Math.max(0, pore),
+            supportsSigma || supportsLora ? poreLabel(pore, supportsLora && DETAIL_LORA_IDS.includes(loraId)) : "n/a",
+            setPore,
+            !supportsSigma && !supportsLora
+          )}
+        {dial("Face lock", lock, supportsId ? lockLabel(lock) : "n/a", setLock, !supportsId)}
 
         {onToggleAdvanced && (
           <button

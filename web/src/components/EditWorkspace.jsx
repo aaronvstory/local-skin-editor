@@ -156,7 +156,7 @@ export default function EditWorkspace({
                   className="flex items-center gap-1 rounded-lg border border-[#dfa958]/40 bg-[#dfa958]/10 px-2 py-1 text-[11px] font-medium text-[#f1d5a5] hover:bg-[#dfa958]/18 whitespace-nowrap cursor-pointer"
                 >
                   <RefreshCw className="h-3 w-3" />
-                  <span>Chain Edit</span>
+                  <span>Use as source</span>
                 </button>
               </div>
             }
@@ -359,6 +359,7 @@ export default function EditWorkspace({
                 style={{ "--pct": `${((Math.min(maxSteps, steps) - 2) / Math.max(1, maxSteps - 2)) * 100}%` }}
                 className="studio-slider"
               />
+              <div className="mt-1 truncate text-[10.5px] text-[#969084]">More steps = slower, finer detail</div>
             </div>
 
             <div>

@@ -10,6 +10,7 @@ import {
   HardDrive,
   ImagePlus,
   Keyboard,
+  Layers,
   Loader2,
   Pause,
   Plus,
@@ -31,7 +32,11 @@ import GenerationOverlay from "./components/GenerationOverlay.jsx";
 import HandoffBar from "./components/HandoffBar.jsx";
 import PhotoStrip from "./components/PhotoStrip.jsx";
 import ResearchControls from "./components/ResearchControls.jsx";
+import RegionPicker from "./components/RegionPicker.jsx";
 import ResizableInspector from "./components/ResizableInspector.jsx";
+import BatchPicker, { BATCH_MODES } from "./components/BatchPicker.jsx";
+import TakesRail, { takeSub, takeTitle } from "./components/TakesRail.jsx";
+import { SKIN_LOOKS, findDetailLora, idToLock, lookParams, matchLook, sigmaToPore } from "./skinLooks.js";
 import StageHero from "./components/StageHero.jsx";
 import { buildTaggedFilename, dirnameFromPath, shortEngineTag, shortFolderLabel } from "./utils/saveHelpers.js";
 
@@ -63,12 +68,20 @@ function BrandMark({ size = 22 }) {
   );
 }
 
-const REGION_GROUPS = [
-  { label: "Eyes & Brows", keys: ["l_eye", "r_eye", "l_brow", "r_brow", "glasses"] },
-  { label: "Mouth & Nose", keys: ["u_lip", "l_lip", "mouth", "nose"] },
-  { label: "Skin Zones", keys: ["skin", "neck", "l_ear", "r_ear"] },
-  { label: "Hair & Wardrobe", keys: ["hair", "hat", "earring", "necklace", "cloth", "bg"] },
-];
+
+// The engine keeps the last 8 skin jobs for live re-blend (engine/server.py put_job_locked); keep takes in step.
+const SKIN_TAKES_MAX = 8;
+
+// Small tag that says whether a control needs a new GPU run or applies at once.
+const RunTag = ({ instant }) => (
+  <span
+    className={`rounded px-1.5 py-0.5 font-mono-num text-[9.5px] whitespace-nowrap ${
+      instant ? "bg-[#5ec28d]/12 text-[#7fd3a5]" : "bg-white/[0.06] text-[#a8a296]"
+    }`}
+  >
+    {instant ? "instant" : "re-run"}
+  </span>
+);
 
 const ASPECT_OPTIONS = [
   { id: "3:4", w: 12, h: 16 },
@@ -187,7 +200,11 @@ export default function App() {
   const [realism, setRealism] = useState(1.3);
   const [texture, setTexture] = useState(0.37);
   const [locked, setLocked] = useState(new Set());
-  const [maskDrawerOpen, setMaskDrawerOpen] = useState(false);
+  const [skinCompareId, setSkinCompareId] = useState(null); // take B when comparing two takes
+  const [batchOpen, setBatchOpen] = useState(false);
+  const [batchLooks, setBatchLooks] = useState(() => new Set(["current"]));
+  const [batchModes, setBatchModes] = useState(() => new Set(["standard", "heavy"]));
+  const [batchStep, setBatchStep] = useState(null); // { i, n } while a batch runs
   const [skinRunning, setSkinRunning] = useState(false);
   const [skinResult, setSkinResult] = useState(null);
   const [skinZoom, setSkinZoom] = useState("face");
@@ -236,16 +253,10 @@ export default function App() {
   const expFileRef = useRef(null);
   const stripFileRef = useRef(null);
   const promptsLoadedRef = useRef(false);
+  const lockedInitRef = useRef(false); // engine default locks applied once
+  const recompSeqRef = useRef(0); // only the newest re-blend response may land
 
-  const defaultLockedKeys = useMemo(() => {
-    return new Set((health?.classes || []).filter((c) => c.default_locked).map((c) => c.key));
-  }, [health]);
 
-  const classMap = useMemo(() => {
-    const m = {};
-    for (const c of health?.classes || []) m[c.key] = c;
-    return m;
-  }, [health]);
 
   const applyPromptsPayload = (p, { forceSyncEditors = false } = {}) => {
     const eSlots = p?.edit_slots || [];
@@ -273,10 +284,9 @@ export default function App() {
       setDownload(m.download || { state: "idle", pct: 0 });
       setConnected(true);
       if (p) applyPromptsPayload(p);
-      if (h.classes) {
-        setLocked((prev) =>
-          prev.size > 0 ? prev : new Set(h.classes.filter((c) => c.default_locked).map((c) => c.key))
-        );
+      if (h.classes && !lockedInitRef.current) {
+        lockedInitRef.current = true;
+        setLocked(new Set(h.classes.filter((c) => c.default_locked).map((c) => c.key)));
       }
     } catch {
       setConnected(false);
@@ -381,12 +391,9 @@ export default function App() {
           setHealth(msg.health);
           setModels(msg.models || []);
           setDownload(msg.health?.download || { state: "idle", pct: 0 });
-          if (msg.health?.classes) {
-            setLocked((prev) =>
-              prev.size > 0
-                ? prev
-                : new Set(msg.health.classes.filter((c) => c.default_locked).map((c) => c.key))
-            );
+          if (msg.health?.classes && !lockedInitRef.current) {
+            lockedInitRef.current = true;
+            setLocked(new Set(msg.health.classes.filter((c) => c.default_locked).map((c) => c.key)));
           }
         } else if (msg.type === "progress") {
           setProgress({ stage: msg.stage, pct: msg.pct || 0, detail: msg.detail || "" });
@@ -416,6 +423,7 @@ export default function App() {
     } else {
       setSkinInput(payload);
       setSkinResult(null);
+      setSkinCompareId(null);
     }
   };
 
@@ -461,7 +469,7 @@ export default function App() {
     const id = item.id || `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     setGallery((prev) => {
       const dedup = prev.filter((x) => !(x.uri === item.uri && x.kind === item.kind));
-      return [{ ...item, id }, ...dedup].slice(0, 48);
+      return [{ createdAt: Date.now(), ...item, id }, ...dedup].slice(0, 48);
     });
   };
 
@@ -755,6 +763,9 @@ export default function App() {
         sourcePath: srcPath,
         identityCos: res.identity_cos,
         filename: taggedName,
+        dims: res.out_dims,
+        settings: `${editSteps} steps · seed ${res.seed ?? "random"} · ${(editPrompt || "").trim().slice(0, 60)}`,
+        seconds: res.warm_s,
       });
       if (autoSaveBeside && srcPath) {
         await savePhotoSmart({ uri: res.full_uri, filename: taggedName, sourcePath: srcPath });
@@ -780,6 +791,104 @@ export default function App() {
     setStatusNotice(`Loaded into ${labelMap[destTab] || destTab}.`);
   };
 
+  const skinSupportsId = selectedModelSpec ? selectedModelSpec.supports_id_guidance !== false : true;
+  const batchLookList = SKIN_LOOKS.filter((l) => skinSupportsId || l.key !== "likeness");
+  const skinParamsNow = () => ({
+    mode: skinMode,
+    sigma_lie_enabled: skinSigmaLie,
+    sigma_lie_factor: skinSigmaFactor,
+    id_guidance_enabled: skinIdLock,
+    id_guidance_strength: skinIdStrength,
+    id_guidance_end: skinIdEnd,
+    lora_id: skinLoraId || null,
+    lora_scale: skinLoraScale,
+  });
+  const skinLookNow = () => {
+    if (!skinSigmaLie) return "Custom";
+    const pore = sigmaToPore(skinSigmaFactor);
+    const key = skinSupportsId
+      ? matchLook(SKIN_LOOKS, pore, idToLock(skinIdLock, skinIdStrength))
+      : matchLook(SKIN_LOOKS.map((l) => ({ ...l, lock: 0 })), pore, 0);
+    return SKIN_LOOKS.find((l) => l.key === key)?.short || "Custom";
+  };
+
+  // The runs one Enhance click starts: one take, or every look x intensity picked in Batch.
+  const plannedSkinRuns = () => {
+    if (!batchOpen) return [{ params: skinParamsNow(), lookLabel: skinLookNow() }];
+    const detailLora = findDetailLora(loras, skinModel);
+    const runs = [];
+    const seen = new Set();
+    const currentKey = skinSigmaLie
+      ? matchLook(SKIN_LOOKS, sigmaToPore(skinSigmaFactor), skinSupportsId ? idToLock(skinIdLock, skinIdStrength) : 0)
+      : null;
+    for (const key of ["current", ...batchLookList.map((l) => l.key)]) {
+      if (!batchLooks.has(key)) continue;
+      if (key === "current" && currentKey && batchLooks.has(currentKey)) continue;
+      const look = SKIN_LOOKS.find((l) => l.key === key);
+      for (const [mode] of BATCH_MODES) {
+        if (!batchModes.has(mode)) continue;
+        const params = { ...skinParamsNow(), ...(look ? lookParams(look, detailLora) : {}), mode };
+        const sig = JSON.stringify(params);
+        if (seen.has(sig)) continue;
+        seen.add(sig);
+        runs.push({ params, lookLabel: look ? look.short : skinLookNow() });
+      }
+    }
+    return runs;
+  };
+
+  const runSkinOnce = async ({ params, lookLabel }) => {
+    const res = await apiPost(baseUrl, "/v1/skin/enhance", {
+      image_b64: skinInput.uri,
+      engine: skinModel,
+      realism,
+      texture,
+      locked: Array.from(locked),
+      ...params,
+    });
+    const srcPath = skinInput?.path || "";
+    const taggedName = buildTaggedFilename({
+      sourceName: skinInput?.name || "skin",
+      mode: `skin-${params.mode}-${lookLabel.toLowerCase()}-r${realism.toFixed(1)}`,
+      engineKey: skinModel,
+      sigmaLie: params.sigma_lie_enabled,
+      idGuidance: params.id_guidance_enabled,
+      loraId: params.lora_id,
+      identityCos: res.identity_cos,
+    });
+    const enriched = {
+      ...res,
+      sourcePath: srcPath,
+      taggedFilename: taggedName,
+      mode: params.mode,
+      realism,
+      texture,
+      lookLabel,
+      createdAt: Date.now(),
+    };
+    setSkinResult(enriched);
+    setSkinCompareId(null);
+    setSkinZoom("face");
+    setSkinHistory((prev) => [enriched, ...prev].slice(0, SKIN_TAKES_MAX));
+    setActivePhoto({ name: taggedName, uri: res.full_uri, path: srcPath });
+    pushGalleryItem({
+      kind: "skin",
+      name: taggedName,
+      label: `Skin · ${lookLabel}`,
+      uri: res.full_uri,
+      thumbUri: res.face_uri,
+      sourcePath: srcPath,
+      identityCos: res.identity_cos,
+      filename: taggedName,
+      dims: res.native_dims,
+      settings: `${params.mode === "heavy" ? "Heavy" : "Standard"} ${realism.toFixed(1)} · ${shortEngineTag(skinModel)}`,
+      seconds: res.warm_s,
+    });
+    if (autoSaveBeside && srcPath) {
+      await savePhotoSmart({ uri: res.full_uri, filename: taggedName, sourcePath: srcPath });
+    }
+  };
+
   const runSkinGenerate = async () => {
     if (!skinInput || skinRunning) return;
     setErrorMsg("");
@@ -787,51 +896,19 @@ export default function App() {
       await triggerModelDownload(skinModel);
       return;
     }
+    const runs = plannedSkinRuns();
+    if (!runs.length) return;
     setSkinRunning(true);
     setProgress({ stage: "starting", pct: 6, detail: `Initializing ${selectedModelSpec?.label || "local GPU"} pass...` });
     try {
-      const res = await apiPost(baseUrl, "/v1/skin/enhance", {
-        image_b64: skinInput.uri,
-        engine: skinModel,
-        mode: skinMode,
-        realism,
-        texture,
-        sigma_lie_enabled: skinSigmaLie,
-        sigma_lie_factor: skinSigmaFactor,
-        id_guidance_enabled: skinIdLock,
-        id_guidance_strength: skinIdStrength,
-        id_guidance_end: skinIdEnd,
-        lora_id: skinLoraId || null,
-        lora_scale: skinLoraScale,
-        locked: Array.from(locked),
-      });
-      const srcPath = skinInput?.path || "";
-      const taggedName = buildTaggedFilename({
-        sourceName: skinInput?.name || "skin",
-        mode: `skin-${skinMode}`,
-        engineKey: skinModel,
-        sigmaLie: skinSigmaLie,
-        idGuidance: skinIdLock,
-        loraId: skinLoraId,
-        identityCos: res.identity_cos,
-      });
-      const enriched = { ...res, sourcePath: srcPath, taggedFilename: taggedName };
-      setSkinResult(enriched);
-      setSkinZoom("face");
-      setSkinHistory((prev) => [enriched, ...prev].slice(0, 12));
-      setActivePhoto({ name: taggedName, uri: res.full_uri, path: srcPath });
-      pushGalleryItem({
-        kind: "skin",
-        name: taggedName,
-        label: `Skin · ${shortEngineTag(skinModel)}`,
-        uri: res.full_uri,
-        thumbUri: res.face_uri,
-        sourcePath: srcPath,
-        identityCos: res.identity_cos,
-        filename: taggedName,
-      });
-      if (autoSaveBeside && srcPath) {
-        await savePhotoSmart({ uri: res.full_uri, filename: taggedName, sourcePath: srcPath });
+      // Sequential: the engine has one GPU worker. A failed run stops the batch; finished takes stay.
+      for (let i = 0; i < runs.length; i++) {
+        setBatchStep(runs.length > 1 ? { i: i + 1, n: runs.length } : null);
+        if (runs.length > 1) {
+          const mode = runs[i].params.mode === "heavy" ? "Heavy" : "Standard";
+          setProgress({ stage: "batch", pct: Math.round(6 + (i / runs.length) * 90), detail: `Take ${i + 1} of ${runs.length} · ${runs[i].lookLabel} ${mode}` });
+        }
+        await runSkinOnce(runs[i]);
       }
       refreshState();
     } catch (e) {
@@ -841,6 +918,7 @@ export default function App() {
         setErrorMsg(e.message);
       }
     } finally {
+      setBatchStep(null);
       setSkinRunning(false);
     }
   };
@@ -848,33 +926,24 @@ export default function App() {
   const runLiveRecomposite = async (nextTex, nextLockedSet) => {
     if (!skinResult?.job_id) return;
     try {
+      const jobId = skinResult.job_id;
+      const seq = ++recompSeqRef.current;
       const res = await apiPost(baseUrl, "/v1/skin/recomposite", {
-        job_id: skinResult.job_id,
+        job_id: jobId,
         texture: nextTex,
         locked: Array.from(nextLockedSet),
       });
-      setSkinResult((prev) => (prev ? { ...prev, ...res } : prev));
+      if (seq !== recompSeqRef.current) return; // a newer slider / pill change already went out
+      // Each take keeps its own blend and areas: switching takes and back shows what you dialled in.
+      const patch = { ...res, texture: nextTex };
+      setSkinResult((prev) => (prev?.job_id === jobId ? { ...prev, ...patch } : prev));
+      setSkinHistory((prev) => prev.map((t) => (t.job_id === jobId ? { ...t, ...patch } : t)));
     } catch (e) {
       setErrorMsg(e.message);
     }
   };
 
-  const applyLockPreset = (preset) => {
-    let next;
-    if (preset === "portrait") {
-      next = new Set(defaultLockedKeys);
-    } else {
-      const allKeys = (health?.classes || []).map((c) => c.key);
-      next = new Set(allKeys.filter((k) => k !== "skin" && k !== "neck"));
-    }
-    setLocked(next);
-    if (skinResult?.job_id) runLiveRecomposite(texture, next);
-  };
-
-  const toggleLockClass = (key) => {
-    const next = new Set(locked);
-    if (next.has(key)) next.delete(key);
-    else next.add(key);
+  const changeLocked = (next) => {
     setLocked(next);
     if (skinResult?.job_id) runLiveRecomposite(texture, next);
   };
@@ -932,6 +1001,9 @@ export default function App() {
         thumbUri: res.preview_uri,
         sourcePath: srcPath,
         filename: taggedName,
+        dims: res.out_dims,
+        settings: `${expAspect} · margin ${expZoomOut}%${expPrompt.trim() ? ` · ${expPrompt.trim().slice(0, 40)}` : ""}`,
+        seconds: res.warm_s,
       });
       if (autoSaveBeside && srcPath) {
         await savePhotoSmart({ uri: res.full_uri, filename: taggedName, sourcePath: srcPath });
@@ -1002,21 +1074,22 @@ export default function App() {
     if (!expResult?.full_uri) return;
     setSkinInput({ name: `expand_${expResult.job_id}.png`, uri: expResult.full_uri });
     setSkinResult(null);
+      setSkinCompareId(null);
     setTab("skin");
   };
 
+  const batchCount = batchOpen ? plannedSkinRuns().length : 1;
+  const skinCompareTake =
+    skinCompareId && skinResult && skinCompareId !== skinResult.job_id
+      ? skinHistory.find((t) => t.job_id === skinCompareId) || null
+      : null;
   const skinPair = useMemo(() => {
     if (!skinResult) return { left: skinInput?.uri || "", right: skinInput?.uri || "" };
-    const map = {
-      face: [skinResult.orig_face_uri, skinResult.face_uri],
-      cheek: [skinResult.orig_cheek_uri, skinResult.cheek_uri],
-      eye: [skinResult.orig_eye_uri, skinResult.eye_uri],
-      lip: [skinResult.orig_lip_uri, skinResult.lip_uri],
-      full: [skinResult.orig_full_uri, skinResult.full_uri],
-    };
-    const [l, r] = map[skinZoom] || map.face;
-    return { left: l, right: r };
-  }, [skinResult, skinInput, skinZoom]);
+    const z = ["face", "cheek", "eye", "lip", "full"].includes(skinZoom) ? skinZoom : "face";
+    // Comparing two takes: open take (A) on the left, the "vs" take (B) on the right.
+    if (skinCompareTake) return { left: skinResult[`${z}_uri`], right: skinCompareTake[`${z}_uri`] };
+    return { left: skinResult[`orig_${z}_uri`], right: skinResult[`${z}_uri`] };
+  }, [skinResult, skinInput, skinZoom, skinCompareTake]);
 
   const gpu = health?.gpu || {};
   const gpuShort = gpu.name
@@ -1090,6 +1163,7 @@ export default function App() {
           readFileInto(e.target.files?.[0], (p) => {
             setSkinInput(p);
             setSkinResult(null);
+      setSkinCompareId(null);
           });
           e.target.value = "";
         }}
@@ -1479,31 +1553,20 @@ export default function App() {
       {/* ================================================================= */}
       {tab === "skin" && (
         <div className="flex flex-1 min-h-0 overflow-hidden">
-          {/* Left Filmstrip Rail (appears cleanly once you have runs) */}
-          {skinHistory.length > 0 && (
-            <aside className="studio-scroll flex w-[84px] shrink-0 flex-col gap-2 overflow-y-auto border-r border-white/[0.07] bg-[#10100f] p-2">
-              <div className="pt-1 text-center text-[9.5px] font-semibold uppercase tracking-[0.14em] text-[#969084] whitespace-nowrap">
-                Takes
-              </div>
-              {skinHistory.map((item) => {
-                const active = skinResult?.job_id === item.job_id;
-                return (
-                  <button
-                    key={item.job_id}
-                    onClick={() => setSkinResult(item)}
-                    className={`group overflow-hidden rounded-md border text-left cursor-pointer transition-[border-color] duration-150 ${
-                      active ? "border-[#dfa958]" : "border-white/[0.08] hover:border-white/25"
-                    }`}
-                  >
-                    <img src={item.face_uri} alt="Take" className="h-16 w-full object-cover" />
-                    <div className="bg-[#171715] px-1.5 py-0.5 font-mono-num text-[9.5px] text-[#cbc5b8] truncate">
-                      {item.mode === "heavy" ? "H" : "S"} · {item.realism}
-                    </div>
-                  </button>
-                );
-              })}
-            </aside>
-          )}
+          {/* Left Takes Rail (appears once you have runs) */}
+          <TakesRail
+            takes={skinHistory}
+            activeId={skinResult?.job_id}
+            compareId={skinCompareTake?.job_id || null}
+            onSelect={(t) => {
+              setSkinResult(t);
+              setTexture(t.texture ?? 0.37);
+              if (Array.isArray(t.locked)) setLocked(new Set(t.locked));
+              setActivePhoto({ name: t.taggedFilename, uri: t.full_uri, path: t.sourcePath });
+              if (skinCompareId === t.job_id) setSkinCompareId(null);
+            }}
+            onCompare={(t) => setSkinCompareId(t ? t.job_id : null)}
+          />
 
           {/* Center Darkroom Canvas */}
           <section
@@ -1513,6 +1576,7 @@ export default function App() {
               readFileInto(e.dataTransfer.files?.[0], (p) => {
                 setSkinInput(p);
                 setSkinResult(null);
+      setSkinCompareId(null);
               });
             }}
             className="darkroom-stage relative flex flex-1 min-w-0 min-h-0 flex-col"
@@ -1532,8 +1596,14 @@ export default function App() {
               <CompareCanvas
                 leftSrc={skinPair.left}
                 rightSrc={skinPair.right}
-                leftLabel="Original"
-                rightLabel={skinResult ? skinResult.engine_label : "Ready to Enhance"}
+                leftLabel={skinCompareTake ? `A · ${takeTitle(skinResult)} ${takeSub(skinResult)}` : "Original"}
+                rightLabel={
+                  skinCompareTake
+                    ? `B · ${takeTitle(skinCompareTake)} ${takeSub(skinCompareTake)}`
+                    : skinResult
+                      ? `${takeTitle(skinResult)} · ${takeSub(skinResult)}`
+                      : "Ready to Enhance"
+                }
                 overlayHintSrc={maskHoverUri}
                 toolbarLeft={
                   <div className="flex items-center rounded-lg border border-white/[0.08] bg-[#0a0a09] p-0.5">
@@ -1717,13 +1787,14 @@ export default function App() {
                 onChangeIdGuidanceEnd={setSkinIdEnd}
               />
 
-              {/* Realism & Live Texture Sliders */}
+              {/* Intensity + Repaint strength (GPU, re-run) and Detail blend (instant) */}
               <div className="flex flex-col gap-4 p-4">
                 <div>
                   <div className="mb-2 flex items-center justify-between">
                     <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#a8a296]">
                       Skin Intensity
                     </span>
+                    <RunTag />
                   </div>
                   <div className="grid grid-cols-2 rounded-lg border border-white/[0.08] bg-[#0a0a09] p-0.5">
                     {[
@@ -1743,11 +1814,15 @@ export default function App() {
                       </button>
                     ))}
                   </div>
+                  <div className="mt-1 truncate text-[10.5px] text-[#969084]">Heavy = deeper pores, stronger repaint</div>
                 </div>
 
                 <div>
                   <div className="mb-1 flex items-center justify-between text-[12px]">
-                    <span className="text-[#c8c3b8]">Realism Strength</span>
+                    <span className="flex items-center gap-1.5 text-[#c8c3b8] whitespace-nowrap">
+                      <span>Repaint strength</span>
+                      <RunTag />
+                    </span>
                     <span className="font-mono-num text-[#f5f1e8]">{realism.toFixed(1)}</span>
                   </div>
                   <input
@@ -1760,15 +1835,14 @@ export default function App() {
                     style={{ "--pct": `${realismPct}%` }}
                     className="studio-slider"
                   />
+                  <div className="mt-1 truncate text-[10.5px] text-[#969084]">How much the AI may repaint the skin</div>
                 </div>
 
                 <div>
                   <div className="mb-1 flex items-center justify-between text-[12px]">
-                    <span className="flex items-center gap-1.5 text-[#c8c3b8]">
-                      <span>Live Texture</span>
-                      <span className="rounded bg-[#dfa958]/12 px-1.5 py-0.5 font-mono-num text-[9.5px] text-[#dfa958] whitespace-nowrap">
-                        {skinResult ? `${skinResult.recomp_ms} ms` : "0 GPU"}
-                      </span>
+                    <span className="flex items-center gap-1.5 text-[#c8c3b8] whitespace-nowrap">
+                      <span>Detail blend</span>
+                      <RunTag instant />
                     </span>
                     <span className="font-mono-num text-[#dfa958]">{texture.toFixed(2)}</span>
                   </div>
@@ -1779,93 +1853,54 @@ export default function App() {
                     step="0.02"
                     value={texture}
                     onChange={(e) => setTexture(Number(e.target.value))}
-                    onMouseUp={() => skinResult && runLiveRecomposite(texture, locked)}
-                    onTouchEnd={() => skinResult && runLiveRecomposite(texture, locked)}
+                    disabled={skinRunning}
+                    onMouseUp={() => skinResult && !skinRunning && runLiveRecomposite(texture, locked)}
+                    onTouchEnd={() => skinResult && !skinRunning && runLiveRecomposite(texture, locked)}
                     style={{ "--pct": `${texturePct}%` }}
                     className="studio-slider"
                   />
-                  <div className="mt-1 text-[10.5px] text-[#969084]">
-                    Re-blends pore micro-detail live without rerunning GPU
+                  <div className="mt-1 truncate text-[10.5px] text-[#969084]" title="0 = original photo · 0.37 = full AI detail · higher = boosted. Dials the open take up or down without a new run.">
+                    {skinResult ? "Dial the open take up or down" : "0 original · 0.37 full · more = boost"}
                   </div>
                 </div>
               </div>
 
-              {/* Protected Regions (Smart Collapsible Semantic Mask) */}
-              <div className="p-4">
-                <div className="flex items-center justify-between">
-                  <span className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#a8a296]">
-                    <Shield className="h-3 w-3 text-[#dfa958]" />
-                    <span>Protected Regions</span>
-                  </span>
-                  <span className="font-mono-num text-[10.5px] text-[#cbc5b8] whitespace-nowrap">
-                    {locked.size}/19 locked
-                  </span>
-                </div>
-
-                <div className="mt-2.5 grid grid-cols-2 gap-1.5">
-                  <button
-                    onClick={() => applyLockPreset("portrait")}
-                    className="rounded-md border border-white/[0.08] bg-[#171715] px-2 py-1.5 text-[11px] font-medium text-[#d8d3c8] hover:border-white/[0.16] whitespace-nowrap cursor-pointer"
-                  >
-                    Portrait Default
-                  </button>
-                  <button
-                    onClick={() => applyLockPreset("skin_only")}
-                    className="rounded-md border border-white/[0.08] bg-[#171715] px-2 py-1.5 text-[11px] font-medium text-[#d8d3c8] hover:border-white/[0.16] whitespace-nowrap cursor-pointer"
-                  >
-                    Face &amp; Neck Only
-                  </button>
-                </div>
-
-                <button
-                  onClick={() => setMaskDrawerOpen((v) => !v)}
-                  className="mt-2 flex w-full items-center justify-between rounded-md border border-white/[0.06] bg-[#0e0e0d] px-2.5 py-1.5 text-[11px] font-medium text-[#cbc5b8] hover:text-[#f5f1e8] cursor-pointer"
-                >
-                  <span className="flex items-center gap-1.5 whitespace-nowrap">
-                    <Sliders className="h-3 w-3" />
-                    <span>Customize 19 Mask Classes</span>
-                  </span>
-                  {maskDrawerOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-                </button>
-
-                {maskDrawerOpen && (
-                  <div className="mt-3 flex flex-col gap-3">
-                    {REGION_GROUPS.map((grp) => (
-                      <div key={grp.label}>
-                        <div className="mb-1.5 text-[9.5px] font-semibold uppercase tracking-[0.12em] text-[#969084]">
-                          {grp.label}
-                        </div>
-                        <div className="flex flex-wrap gap-1">
-                          {grp.keys.map((k) => {
-                            const c = classMap[k];
-                            if (!c) return null;
-                            const on = locked.has(k);
-                            return (
-                              <button
-                                key={k}
-                                onClick={() => toggleLockClass(k)}
-                                onMouseEnter={() => hoverLockClass(k)}
-                                onMouseLeave={() => setMaskHoverUri(null)}
-                                className={`rounded-md border px-2 py-0.5 text-[10.5px] font-medium whitespace-nowrap cursor-pointer transition-[background-color,border-color,color] duration-150 ${
-                                  on
-                                    ? "border-[#dfa958]/45 bg-[#dfa958]/14 text-[#f3d49e]"
-                                    : "border-white/[0.07] bg-[#171715] text-[#a8a296] hover:text-[#d8d3c8]"
-                                }`}
-                              >
-                                {c.label}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
+              {/* Where texture goes (inverted, readable view of the engine's lock set) */}
+              <RegionPicker
+                classes={health?.classes || []}
+                locked={locked}
+                onChange={changeLocked}
+                disabled={skinRunning}
+                onHover={hoverLockClass}
+                onHoverEnd={() => setMaskHoverUri(null)}
+              />
             </div>
 
             {/* Pinned Bottom Action Dock */}
             <div className="shrink-0 border-t border-white/[0.08] bg-[#10100f] p-4">
+              {batchOpen && (
+                <BatchPicker
+                  looks={batchLookList}
+                  selLooks={batchLooks}
+                  selModes={batchModes}
+                  onToggleLook={(k) =>
+                    setBatchLooks((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(k)) next.delete(k);
+                      else next.add(k);
+                      return next;
+                    })
+                  }
+                  onToggleMode={(k) =>
+                    setBatchModes((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(k)) next.delete(k);
+                      else next.add(k);
+                      return next;
+                    })
+                  }
+                />
+              )}
               {skinRunning && (
                 <div className="mb-2.5">
                   <div className="mb-1 flex items-center justify-between text-[10.5px] text-[#cbc5b8]">
@@ -1880,15 +1915,30 @@ export default function App() {
                   </div>
                 </div>
               )}
+              <div className="flex gap-1.5">
+              <button
+                type="button"
+                onClick={() => setBatchOpen((v) => !v)}
+                disabled={skinRunning}
+                title="Run several looks and intensities in one click"
+                className={`flex shrink-0 items-center gap-1 rounded-lg border px-2.5 text-[11.5px] font-medium whitespace-nowrap cursor-pointer disabled:opacity-40 ${
+                  batchOpen
+                    ? "border-[#dfa958]/50 bg-[#dfa958]/12 text-[#f3d49e]"
+                    : "border-white/[0.1] bg-[#171715] text-[#cbc5b8] hover:text-[#f5f1e8]"
+                }`}
+              >
+                <Layers className="h-3.5 w-3.5" />
+                <span>Batch</span>
+              </button>
               <button
                 onClick={runSkinGenerate}
-                disabled={!skinInput || skinRunning || isDownloading}
-                className={`studio-cta flex w-full items-center justify-center gap-2 rounded-lg py-2.5 text-[12.5px] font-semibold disabled:opacity-40 whitespace-nowrap cursor-pointer ${skinRunning ? "is-running" : ""}`}
+                disabled={!skinInput || skinRunning || isDownloading || batchCount === 0}
+                className={`studio-cta flex min-w-0 flex-1 items-center justify-center gap-2 rounded-lg py-2.5 text-[12.5px] font-semibold disabled:opacity-40 whitespace-nowrap cursor-pointer ${skinRunning ? "is-running" : ""}`}
               >
                 {skinRunning ? (
                   <>
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    <span>Enhancing Skin...</span>
+                    <span>{batchStep ? `Take ${batchStep.i} of ${batchStep.n}...` : "Enhancing Skin..."}</span>
                   </>
                 ) : selectedModelSpec && !selectedModelSpec.installed ? (
                   <>
@@ -1898,10 +1948,11 @@ export default function App() {
                 ) : (
                   <>
                     <Sparkles className="h-3.5 w-3.5" />
-                    <span>Enhance Skin · $0 Local</span>
+                    <span>{batchOpen ? `Enhance ${batchCount} ${batchCount === 1 ? "take" : "takes"}` : "Enhance Skin · $0 Local"}</span>
                   </>
                 )}
               </button>
+              </div>
             </div>
           </ResizableInspector>
         </div>
@@ -2101,6 +2152,9 @@ export default function App() {
                     style={{ "--pct": `${zoomOutPct}%` }}
                     className="studio-slider"
                   />
+                  <div className="mt-1 truncate text-[10.5px] text-[#969084]" title="0% keeps the photo as large as the new frame allows. Higher shrinks it so the AI paints a wider border around it.">
+                    Shrinks the photo · AI paints a wider border
+                  </div>
                 </div>
 
                 <div>
