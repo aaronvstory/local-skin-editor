@@ -1,5 +1,29 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Eye, SlidersHorizontal } from "lucide-react";
+import { Eye, Maximize, Minus, Plus, SlidersHorizontal } from "lucide-react";
+
+const MIN_ZOOM = 1;
+const MAX_ZOOM = 8;
+const SPLIT_GRAB_PX = 18; // when zoomed, a drag this close to the split line moves the line; farther away it pans
+const RESET_VIEW = { z: 1, x: 0, y: 0 };
+
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+// Keep the zoomed image covering its pane: pan never reveals more than the image edge.
+const clampView = (z, x, y, w, h) => {
+  const mx = ((z - 1) * w) / 2;
+  const my = ((z - 1) * h) / 2;
+  return { z, x: clamp(x, -mx, mx), y: clamp(y, -my, my) };
+};
+
+const MODES = [
+  ["split", "Split"],
+  ["side", "2-Up"],
+  ["overlay", "Overlay"],
+  ["diff", "Diff"],
+];
+
+const LABEL_CLS =
+  "pointer-events-none absolute top-3 rounded-md border bg-[#0a0a09]/75 px-2.5 py-1 text-[10.5px] font-medium tracking-[0.08em] uppercase backdrop-blur-md whitespace-nowrap";
 
 export default function CompareCanvas({
   leftSrc,
@@ -10,18 +34,25 @@ export default function CompareCanvas({
   toolbarLeft = null,
   toolbarRight = null,
 }) {
-  const [mode, setMode] = useState("split"); // split | overlay | diff
+  const [mode, setMode] = useState("split"); // split | side | overlay | diff
   const [split, setSplit] = useState(50);
   const [gain, setGain] = useState(3.0);
   const [heatmap, setHeatmap] = useState(false);
   const [opacity, setOpacity] = useState(50);
   const [peeking, setPeeking] = useState(false);
   const [diffStats, setDiffStats] = useState("");
+  const [zv, setZv] = useState(RESET_VIEW); // zoom + pan, one state so wheel updates stay atomic
+  const [panning, setPanning] = useState(false);
+  const viewportRef = useRef(null);
   const stageRef = useRef(null);
   const leftImgRef = useRef(null);
   const rightImgRef = useRef(null);
   const canvasRef = useRef(null);
-  const draggingRef = useRef(false);
+  const dragRef = useRef(null); // { kind: "split" } | { kind: "pan", sx, sy, ox, oy, w, h }
+
+  // No result yet (or the same image on both sides): show one plain image, no before/after curtain.
+  const hasAfter = Boolean(rightSrc) && rightSrc !== leftSrc && !overlayHintSrc;
+  const view = hasAfter ? mode : "single";
 
   const renderDiff = () => {
     const l = leftImgRef.current;
@@ -74,25 +105,91 @@ export default function CompareCanvas({
   };
 
   useEffect(() => {
-    if (mode === "diff") {
+    if (view === "diff") {
       const t = setTimeout(renderDiff, 35);
       return () => clearTimeout(t);
     }
-  }, [mode, gain, heatmap, leftSrc, rightSrc]);
+  }, [view, gain, heatmap, leftSrc, rightSrc]);
+
+  // A new image (or loupe crop) starts at fit.
+  useEffect(() => setZv(RESET_VIEW), [leftSrc]);
+
+  // Zoom by `factor`, keeping the point under (clientX, clientY) fixed. No point = pane centre.
+  const zoomBy = (factor, pane = stageRef.current, clientX = null, clientY = null) => {
+    if (!pane) return;
+    const rect = pane.getBoundingClientRect();
+    const cx = clientX == null ? 0 : clientX - rect.left - rect.width / 2;
+    const cy = clientY == null ? 0 : clientY - rect.top - rect.height / 2;
+    setZv((v) => {
+      const z = clamp(v.z * factor, MIN_ZOOM, MAX_ZOOM);
+      const k = z / v.z;
+      return clampView(z, cx - (cx - v.x) * k, cy - (cy - v.y) * k, rect.width, rect.height);
+    });
+  };
+
+  // Wheel / trackpad pinch zoom. Native listener: React's onWheel is passive and cannot stop page scroll.
+  useEffect(() => {
+    const vp = viewportRef.current;
+    if (!vp) return undefined;
+    const onWheel = (e) => {
+      const pane = e.target.closest?.("[data-zoom-pane]");
+      if (!pane) return;
+      e.preventDefault();
+      zoomBy(Math.exp(-e.deltaY * 0.0015), pane, e.clientX, e.clientY);
+    };
+    vp.addEventListener("wheel", onWheel, { passive: false });
+    return () => vp.removeEventListener("wheel", onWheel);
+  }, []);
+
+  const splitFromClientX = (clientX) => {
+    const rect = stageRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    setSplit(clamp(((clientX - rect.left) / rect.width) * 100, 0, 100));
+  };
+
+  const onPaneMouseDown = (e) => {
+    if (e.button !== 0) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (view === "split") {
+      const lineX = rect.left + (rect.width * split) / 100;
+      if (zv.z === 1 || Math.abs(e.clientX - lineX) <= SPLIT_GRAB_PX) {
+        dragRef.current = { kind: "split" };
+        splitFromClientX(e.clientX);
+        return;
+      }
+    }
+    if (zv.z > 1) {
+      e.preventDefault();
+      dragRef.current = { kind: "pan", sx: e.clientX, sy: e.clientY, ox: zv.x, oy: zv.y, w: rect.width, h: rect.height };
+      setPanning(true);
+    }
+  };
 
   useEffect(() => {
     const onMove = (e) => {
-      if (!draggingRef.current || mode !== "split" || !stageRef.current) return;
-      const rect = stageRef.current.getBoundingClientRect();
-      const cx = e.touches ? e.touches[0].clientX : e.clientX;
-      setSplit(Math.max(0, Math.min(100, ((cx - rect.left) / rect.width) * 100)));
+      const d = dragRef.current;
+      if (!d) return;
+      if (d.kind === "split") {
+        splitFromClientX(e.clientX);
+      } else {
+        setZv((v) => clampView(v.z, d.ox + e.clientX - d.sx, d.oy + e.clientY - d.sy, d.w, d.h));
+      }
     };
     const onUp = () => {
-      draggingRef.current = false;
+      dragRef.current = null;
+      setPanning(false);
     };
     const onKeyDown = (e) => {
       if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
-      if (e.code === "Space") {
+      if (e.key === "+" || e.key === "=") {
+        zoomBy(1.25);
+      } else if (e.key === "-" || e.key === "_") {
+        zoomBy(0.8);
+      } else if (e.key === "0") {
+        setZv(RESET_VIEW);
+      } else if (!hasAfter) {
+        return;
+      } else if (e.code === "Space") {
         e.preventDefault();
         setPeeking(true);
       } else if (e.key === "d" || e.key === "D") {
@@ -108,152 +205,189 @@ export default function CompareCanvas({
     };
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
-    window.addEventListener("touchmove", onMove, { passive: true });
-    window.addEventListener("touchend", onUp);
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
     return () => {
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
-      window.removeEventListener("touchmove", onMove);
-      window.removeEventListener("touchend", onUp);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
     };
-  }, [mode]);
+  }, [hasAfter]);
 
   const activeRight = rightSrc || leftSrc;
   const effSplit = peeking ? 100 : split;
   const gainPct = ((gain - 1) / 7) * 100;
+  const zoomed = zv.z > 1.001;
+  const zStyle = {
+    transform: `translate(${zv.x}px, ${zv.y}px) scale(${zv.z})`,
+    transformOrigin: "center",
+  };
+  const imgCls = "absolute inset-0 h-full w-full object-contain pointer-events-none";
+  const paneCls =
+    "relative h-full w-full overflow-hidden rounded-lg bg-[#080807] select-none outline outline-1 -outline-offset-1 outline-white/10 shadow-[0_24px_70px_rgba(0,0,0,0.65)]";
+  const paneCursor = panning
+    ? "cursor-grabbing"
+    : zoomed
+      ? "cursor-grab"
+      : view === "split"
+        ? "cursor-ew-resize"
+        : "cursor-default";
+  const paneProps = {
+    "data-zoom-pane": true,
+    onMouseDown: onPaneMouseDown,
+    onDoubleClick: () => {
+      setZv(RESET_VIEW);
+      if (view === "split") setSplit(50);
+    },
+  };
+
+  const hudBtn =
+    "flex items-center justify-center rounded-md px-1.5 py-1 text-[#bdb7aa] hover:text-[#f5f1e8] disabled:opacity-35 disabled:hover:text-[#bdb7aa] cursor-pointer disabled:cursor-default transition-[color] duration-150";
 
   return (
     <div className="flex h-full w-full flex-col min-h-0">
       {/* Main Full-Bleed Darkroom Stage */}
-      <div className="relative flex flex-1 min-h-0 items-center justify-center p-5">
-        {mode === "side" && !overlayHintSrc ? (
+      <div ref={viewportRef} className="relative flex flex-1 min-h-0 items-center justify-center p-5">
+        {view === "side" ? (
           <div className="grid h-full w-full max-w-[1120px] grid-cols-2 gap-3">
-            <div className="relative h-full w-full overflow-hidden rounded-lg bg-[#080807] outline outline-1 -outline-offset-1 outline-white/10 shadow-[0_24px_70px_rgba(0,0,0,0.65)]">
-              <img
-                ref={leftImgRef}
-                src={leftSrc}
-                alt="Before"
-                className="absolute inset-0 h-full w-full object-contain pointer-events-none"
-              />
-              <div className="pointer-events-none absolute top-3 left-3 rounded-md border border-white/10 bg-[#0a0a09]/75 px-2.5 py-1 text-[10.5px] font-medium tracking-[0.08em] uppercase text-[#e6e1d7] backdrop-blur-md whitespace-nowrap">
-                {leftLabel}
-              </div>
+            <div ref={stageRef} {...paneProps} className={`${paneCls} ${paneCursor}`}>
+              <img ref={leftImgRef} src={leftSrc} alt="Before" draggable={false} className={imgCls} style={zStyle} />
+              <div className={`${LABEL_CLS} left-3 border-white/10 text-[#e6e1d7]`}>{leftLabel}</div>
             </div>
-            <div className="relative h-full w-full overflow-hidden rounded-lg bg-[#080807] outline outline-1 -outline-offset-1 outline-white/10 shadow-[0_24px_70px_rgba(0,0,0,0.65)]">
-              <img
-                ref={rightImgRef}
-                src={activeRight}
-                alt="After"
-                className="absolute inset-0 h-full w-full object-contain pointer-events-none"
-              />
-              <div className="pointer-events-none absolute top-3 right-3 rounded-md border border-[#dfa958]/30 bg-[#0a0a09]/75 px-2.5 py-1 text-[10.5px] font-medium tracking-[0.08em] uppercase text-[#dfa958] backdrop-blur-md whitespace-nowrap">
-                {rightLabel}
-              </div>
+            <div {...paneProps} className={`${paneCls} ${paneCursor}`}>
+              <img ref={rightImgRef} src={activeRight} alt="After" draggable={false} className={imgCls} style={zStyle} />
+              <div className={`${LABEL_CLS} right-3 border-[#dfa958]/30 text-[#dfa958]`}>{rightLabel}</div>
             </div>
           </div>
         ) : (
-        <div
-          ref={stageRef}
-          onDoubleClick={() => mode === "split" && setSplit(50)}
-          onMouseDown={(e) => {
-            if (mode !== "split") return;
-            draggingRef.current = true;
-            const rect = stageRef.current.getBoundingClientRect();
-            setSplit(Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100)));
-          }}
-          className={`relative h-full w-full max-w-[920px] overflow-hidden rounded-lg bg-[#080807] select-none outline outline-1 -outline-offset-1 outline-white/10 shadow-[0_24px_70px_rgba(0,0,0,0.65)] ${
-            mode === "split" ? "cursor-ew-resize" : "cursor-default"
-          }`}
-        >
-          <img
-            ref={leftImgRef}
-            src={overlayHintSrc || leftSrc}
-            alt="Before"
-            onLoad={() => mode === "diff" && renderDiff()}
-            className="absolute inset-0 h-full w-full object-contain pointer-events-none"
-          />
+          <div ref={stageRef} {...paneProps} className={`${paneCls} max-w-[920px] ${paneCursor}`}>
+            <img
+              ref={leftImgRef}
+              src={overlayHintSrc || leftSrc}
+              alt="Before"
+              draggable={false}
+              onLoad={() => view === "diff" && renderDiff()}
+              className={imgCls}
+              style={zStyle}
+            />
 
-          {!overlayHintSrc && (
-            <div
-              className="absolute inset-0 overflow-hidden"
-              style={{
-                display: mode === "diff" && !peeking ? "none" : "block",
-                clipPath: mode === "split" ? `inset(0 0 0 ${effSplit}%)` : "none",
-                opacity: mode === "overlay" ? (peeking ? 0 : opacity / 100) : 1,
-              }}
-            >
-              <img
-                ref={rightImgRef}
-                src={activeRight}
-                alt="After"
-                onLoad={() => mode === "diff" && renderDiff()}
-                className="absolute inset-0 h-full w-full object-contain pointer-events-none"
-              />
-            </div>
-          )}
-
-          <canvas
-            ref={canvasRef}
-            className="absolute inset-0 h-full w-full object-contain pointer-events-none"
-            style={{ display: mode === "diff" && !peeking && !overlayHintSrc ? "block" : "none" }}
-          />
-
-          {/* Precision Split Curtain */}
-          {mode === "split" && !overlayHintSrc && (
-            <>
+            {hasAfter && (
               <div
-                className="pointer-events-none absolute top-0 bottom-0 w-px bg-[#f5f1e8]/90 shadow-[0_0_12px_rgba(0,0,0,0.95)]"
-                style={{ left: `${effSplit}%` }}
-              />
-              <div
-                className="pointer-events-none absolute top-1/2 flex h-9 w-9 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-[#f5f1e8]/60 bg-[#121211]/85 text-[11px] font-semibold tracking-tighter text-[#f5f1e8] backdrop-blur-md shadow-[0_6px_22px_rgba(0,0,0,0.75)]"
-                style={{ left: `${effSplit}%` }}
+                className="absolute inset-0 overflow-hidden"
+                style={{
+                  display: view === "diff" && !peeking ? "none" : "block",
+                  clipPath: view === "split" ? `inset(0 0 0 ${effSplit}%)` : "none",
+                  opacity: view === "overlay" ? (peeking ? 0 : opacity / 100) : 1,
+                }}
               >
-                &#8249;&#8250;
+                <img
+                  ref={rightImgRef}
+                  src={activeRight}
+                  alt="After"
+                  draggable={false}
+                  onLoad={() => view === "diff" && renderDiff()}
+                  className={imgCls}
+                  style={zStyle}
+                />
               </div>
-            </>
-          )}
+            )}
 
-          {/* Minimal Corner Labels */}
-          <div className="pointer-events-none absolute top-3 left-3 rounded-md border border-white/10 bg-[#0a0a09]/75 px-2.5 py-1 text-[10.5px] font-medium tracking-[0.08em] uppercase text-[#e6e1d7] backdrop-blur-md whitespace-nowrap">
-            {overlayHintSrc ? "Mask Preview" : leftLabel}
-          </div>
-          {!overlayHintSrc && (
-            <div className="pointer-events-none absolute top-3 right-3 rounded-md border border-[#dfa958]/30 bg-[#0a0a09]/75 px-2.5 py-1 text-[10.5px] font-medium tracking-[0.08em] uppercase text-[#dfa958] backdrop-blur-md whitespace-nowrap">
-              {rightLabel}
+            <canvas
+              ref={canvasRef}
+              className={imgCls}
+              style={{ ...zStyle, display: view === "diff" && !peeking ? "block" : "none" }}
+            />
+
+            {/* Precision Split Curtain */}
+            {view === "split" && (
+              <>
+                <div
+                  className="pointer-events-none absolute top-0 bottom-0 w-px bg-[#f5f1e8]/90 shadow-[0_0_12px_rgba(0,0,0,0.95)]"
+                  style={{ left: `${effSplit}%` }}
+                />
+                <div
+                  className="pointer-events-none absolute top-1/2 flex h-9 w-9 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-[#f5f1e8]/60 bg-[#121211]/85 text-[11px] font-semibold tracking-tighter text-[#f5f1e8] backdrop-blur-md shadow-[0_6px_22px_rgba(0,0,0,0.75)]"
+                  style={{ left: `${effSplit}%` }}
+                >
+                  &#8249;&#8250;
+                </div>
+              </>
+            )}
+
+            {/* Minimal Corner Labels */}
+            <div className={`${LABEL_CLS} left-3 border-white/10 text-[#e6e1d7]`}>
+              {overlayHintSrc ? "Mask Preview" : leftLabel}
             </div>
-          )}
-        </div>
+            {hasAfter && (
+              <div className={`${LABEL_CLS} right-3 border-[#dfa958]/30 text-[#dfa958]`}>{rightLabel}</div>
+            )}
+          </div>
+        )}
+
+        {/* Mode-specific controls float over the stage, so the bottom HUD never changes width between modes */}
+        {view === "diff" && (
+          <div className="absolute bottom-8 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2.5 rounded-lg border border-white/[0.1] bg-[#121211]/90 px-2.5 py-1 text-[11px] text-[#cbc5b8] backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.6)]">
+            <SlidersHorizontal className="h-3 w-3 text-[#dfa958]" />
+            <span className="font-mono-num text-[#f5f1e8] whitespace-nowrap">{gain.toFixed(1)}x</span>
+            <input
+              type="range"
+              min="1"
+              max="8"
+              step="0.5"
+              value={gain}
+              onChange={(e) => setGain(Number(e.target.value))}
+              style={{ "--pct": `${gainPct}%` }}
+              className="studio-slider w-20"
+            />
+            <label className="flex items-center gap-1 cursor-pointer whitespace-nowrap">
+              <input
+                type="checkbox"
+                checked={heatmap}
+                onChange={(e) => setHeatmap(e.target.checked)}
+                className="accent-[#dfa958]"
+              />
+              <span>Heat</span>
+            </label>
+            <span className="min-w-[112px] font-mono-num text-[#dfa958] whitespace-nowrap">{diffStats}</span>
+          </div>
+        )}
+
+        {view === "overlay" && (
+          <div className="absolute bottom-8 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-white/[0.1] bg-[#121211]/90 px-2.5 py-1 text-[11px] text-[#cbc5b8] backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.6)]">
+            <span className="whitespace-nowrap">Blend</span>
+            <span className="w-[32px] font-mono-num text-[#f5f1e8] whitespace-nowrap">{opacity}%</span>
+            <input
+              type="range"
+              min="0"
+              max="100"
+              value={opacity}
+              onChange={(e) => setOpacity(Number(e.target.value))}
+              style={{ "--pct": `${opacity}%` }}
+              className="studio-slider w-24"
+            />
+          </div>
         )}
       </div>
 
-      {/* Calibrated Floating Bottom Darkroom HUD */}
+      {/* Bottom HUD: same controls in every mode, so nothing shifts when the mode changes */}
       <div className="shrink-0 border-t border-white/[0.07] bg-[#10100f]/95 px-4 py-2">
         <div className="mx-auto flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {toolbarLeft}
-          </div>
+          <div className="flex flex-wrap items-center gap-1.5">{toolbarLeft}</div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Mode Segmented Control */}
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+            {/* Mode Segmented Control (disabled until there is an edit to compare) */}
             <div className="flex items-center rounded-lg border border-white/[0.08] bg-[#0a0a09] p-0.5">
-              {[
-                ["split", "Split"],
-                ["side", "2-Up"],
-                ["overlay", "Overlay"],
-                ["diff", "Diff"],
-              ].map(([k, lbl]) => (
+              {MODES.map(([k, lbl]) => (
                 <button
                   key={k}
+                  disabled={!hasAfter}
                   onClick={() => setMode(k)}
-                  className={`rounded-md px-2.5 py-1 text-[11px] font-medium whitespace-nowrap cursor-pointer transition-[background-color,color] duration-150 ${
-                    mode === k
+                  title={hasAfter ? undefined : "Run an edit to compare"}
+                  className={`rounded-md px-2.5 py-1 text-[11px] font-medium whitespace-nowrap cursor-pointer disabled:cursor-default disabled:opacity-35 transition-[background-color,color] duration-150 ${
+                    hasAfter && mode === k
                       ? "bg-[#242320] text-[#f5f1e8]"
-                      : "text-[#bdb7aa] hover:text-[#f5f1e8]"
+                      : "text-[#bdb7aa] enabled:hover:text-[#f5f1e8]"
                   }`}
                 >
                   {lbl}
@@ -261,56 +395,54 @@ export default function CompareCanvas({
               ))}
             </div>
 
-            {mode === "diff" && (
-              <div className="flex items-center gap-2.5 rounded-lg border border-white/[0.08] bg-[#161614] px-2.5 py-1 text-[11px] text-[#cbc5b8]">
-                <SlidersHorizontal className="h-3 w-3 text-[#dfa958]" />
-                <span className="font-mono-num text-[#f5f1e8] whitespace-nowrap">{gain.toFixed(1)}x</span>
-                <input
-                  type="range"
-                  min="1"
-                  max="8"
-                  step="0.5"
-                  value={gain}
-                  onChange={(e) => setGain(Number(e.target.value))}
-                  style={{ "--pct": `${gainPct}%` }}
-                  className="studio-slider w-20"
-                />
-                <label className="flex items-center gap-1 cursor-pointer whitespace-nowrap">
-                  <input
-                    type="checkbox"
-                    checked={heatmap}
-                    onChange={(e) => setHeatmap(e.target.checked)}
-                    className="accent-[#dfa958]"
-                  />
-                  <span>Heat</span>
-                </label>
-                {diffStats && (
-                  <span className="font-mono-num text-[#dfa958] whitespace-nowrap">{diffStats}</span>
-                )}
-              </div>
-            )}
-
-            {mode === "overlay" && (
-              <div className="flex items-center gap-2 rounded-lg border border-white/[0.08] bg-[#161614] px-2.5 py-1 text-[11px] text-[#cbc5b8]">
-                <span className="whitespace-nowrap">Blend</span>
-                <span className="font-mono-num text-[#f5f1e8] whitespace-nowrap">{opacity}%</span>
-                <input
-                  type="range"
-                  min="0"
-                  max="100"
-                  value={opacity}
-                  onChange={(e) => setOpacity(Number(e.target.value))}
-                  style={{ "--pct": `${opacity}%` }}
-                  className="studio-slider w-24"
-                />
-              </div>
-            )}
+            {/* Zoom */}
+            <div className="flex items-center rounded-lg border border-white/[0.08] bg-[#0a0a09] p-0.5">
+              <button
+                type="button"
+                onClick={() => zoomBy(0.8)}
+                disabled={!zoomed}
+                title="Zoom out (-)"
+                aria-label="Zoom out"
+                className={hudBtn}
+              >
+                <Minus className="h-3 w-3" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setZv(RESET_VIEW)}
+                title="Fit (0 or double-click)"
+                className="w-[44px] rounded-md py-1 text-center font-mono-num text-[11px] text-[#e6e1d7] hover:text-[#dfa958] whitespace-nowrap cursor-pointer"
+              >
+                {Math.round(zv.z * 100)}%
+              </button>
+              <button
+                type="button"
+                onClick={() => zoomBy(1.25)}
+                disabled={zv.z >= MAX_ZOOM}
+                title="Zoom in (+ or mouse wheel)"
+                aria-label="Zoom in"
+                className={hudBtn}
+              >
+                <Plus className="h-3 w-3" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setZv(RESET_VIEW)}
+                disabled={!zoomed}
+                title="Fit to view (0)"
+                aria-label="Fit to view"
+                className={hudBtn}
+              >
+                <Maximize className="h-3 w-3" />
+              </button>
+            </div>
 
             <button
+              disabled={!hasAfter}
               onMouseDown={() => setPeeking(true)}
               onMouseUp={() => setPeeking(false)}
               onMouseLeave={() => setPeeking(false)}
-              className="flex items-center gap-1.5 rounded-lg border border-white/[0.09] bg-[#171715] px-2.5 py-1 text-[11px] font-medium text-[#d8d3c8] hover:bg-[#21201d] enabled:active:scale-[0.96] whitespace-nowrap cursor-pointer transition-[background-color,transform] duration-150"
+              className="flex items-center gap-1.5 rounded-lg border border-white/[0.09] bg-[#171715] px-2.5 py-1 text-[11px] font-medium text-[#d8d3c8] enabled:hover:bg-[#21201d] enabled:active:scale-[0.96] disabled:opacity-35 whitespace-nowrap cursor-pointer disabled:cursor-default transition-[background-color,transform] duration-150"
               title="Hold Spacebar to peek original"
             >
               <Eye className="h-3.5 w-3.5 text-[#cbc5b8]" />

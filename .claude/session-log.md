@@ -45,3 +45,18 @@
 - **What changed:** Mac repo ~/code/local-enhancor pulled to ee2a04d, web built. Pushed portrait_lora_klein, Keltezaa Realism_Engine_V2 and outpaint README blobs to Mac hf_cache/hub (tar -k over SSH). Uploaded LocalSkinEditor-1.4.2-mac-arm64.zip + .dmg to Release v1.4.2. Added tasks/lessons.md.
 - **Why:** User task to bring the Mac to v1.4.2 with zero HF redownloads. User correction: Mac work goes through the Mac Claude session; SSH only for file pushes.
 - **Verified:** Mac klein-4B complete (22 links, 0 dangling). selfie-gen local_skin_client finds the engine, .venv-macos, 127.0.0.1:8742, cache_dir = repo hf_cache. Mac pytest test_engine_core 9 passed. 4-step klein-4B MPS smoke HTTP 200 in 235 s, no crash, but swap peaked at 24.8 GB (handed to the Mac session). FLUX.2-klein-base-4B still downloading on l3-1 (not pushed).
+
+## 2026-12-01 23:47 - Focus change: skin + expand only; cross-session alignment
+- **What changed:** Deleted 12 stale .incomplete blobs in hf_cache/hub (5.35 GB freed, none touched in the last 30 min, each had a finished copy or belonged to the dropped 9B). Base-4B NOT pushed to the Mac. Told the Mac session: no v1.4.4 cut from the Mac, Gemini's refactor/skin-expand-focus PR (worktree local-enhancor-v15) becomes v1.4.4, Mac stays lean (klein-4B + outpaint LoRA), mflux/swap work targets /v1/skin/enhance and /v1/expand.
+- **Why:** User dropped local portrait generation. Portraits come from outside tools.
+- **Verified:** v1.4.3 release has win + mac assets (sha checked). PR #1 merged as bbdf0c7. Gemini branch is based on bbdf0c7.
+
+## 2026-12-02 00:xx - Sync to v1.4.4, Mac resumed
+- **What changed:** Windows main fast-forwarded 32b9c89 -> e1c7bf8 (v1.4.4, PR #2). Stale local build-info.json (1.4.3 stamp) backed up to the session scratchpad, then restored before the ff. web/dist rebuilt. Mac session told to build + upload the v1.4.4 Mac assets, then start the mflux 4-bit engine PR.
+- **Why:** Gemini (Neon) shipped v1.4.4. All boxes align on origin/main.
+- **Verified:** origin/main e1c7bf8. Release v1.4.4 has win-x64 exe + zip. npm run build OK (2.38 s). No untracked file collided with the ff.
+
+## 2026-12-02 01:30 - Stage zoom, no-edit single view, fixed compare HUD
+- **What changed:** Windows main fast-forwarded to 27eae80 (Mac PR #3, MLX klein). Mac confirmed it is on 27eae80, clean. web/src/components/CompareCanvas.jsx: wheel/pinch zoom to cursor (1-8x), drag-pan when zoomed, -/%/+/fit HUD buttons, +/-/0 keys, double-click fits. Same image on both sides = one plain image (no curtain, compare modes and Peek disabled). Diff/Overlay controls float over the stage, so the bottom HUD is identical in every mode. New web/test/compare_layout.test.mjs + web/test/layout harness (headless Chrome, no GPU).
+- **Why:** User: no zoom, before/after slider shown with no edit, Send-to bar jumped left in Diff view.
+- **Verified:** npm test passes. Same test on main's CompareCanvas fails: Send-to bar moved 271 px (560 px stage) and 100 px (1000 px stage) in Diff. npm run build OK.
