@@ -49,7 +49,7 @@
       {
         "from": "../engine",
         "to": "engine",
-        "filter": ["**/*.py"]
+        "filter": ["**/*.py", "default_prompts.json", "legacy_default_prompts.json"]
       },
       {
         "from": "assets",

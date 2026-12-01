@@ -51,8 +51,12 @@ def main() -> int:
         print(f"Template not found: {src}", file=sys.stderr)
         return 1
     data = build(json.loads(src.read_text(encoding="utf-8")))
-    OUT.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    print(f"Wrote {OUT} from {src}")
+    old = json.loads(OUT.read_text(encoding="utf-8")) if OUT.is_file() else {}
+    old_rev = int(old.pop("rev", 1))
+    # Any content change bumps rev, so existing installs reseed their unedited slots.
+    rev = old_rev if old == data else old_rev + 1
+    OUT.write_text(json.dumps({"rev": rev, **data}, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(f"Wrote {OUT} (rev {rev}) from {src}")
     return 0
 
 
