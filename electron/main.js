@@ -85,6 +85,7 @@ async function runUpdateCheck() {
     state: "available",
     availableVersion: r.version,
     releaseUrl: r.releaseUrl || null,
+    sourceOnly: Boolean(r.sourceOnly || !app.isPackaged),
     error: "",
   });
   return updateState;
@@ -94,8 +95,16 @@ async function runApplyUpdate() {
   if (!pendingUpdate) {
     return { ok: false, error: "No update cached. Check for updates first." };
   }
-  if (!app.isPackaged) {
-    return { ok: false, error: "Self-update runs on packaged installs. Run git pull in dev mode." };
+  if (!app.isPackaged || pendingUpdate.sourceOnly) {
+    const url = pendingUpdate.releaseUrl || `https://github.com/${selfupdate.REPO}/releases/latest`;
+    shell.openExternal(url);
+    return {
+      ok: true,
+      openedRelease: true,
+      message: !app.isPackaged
+        ? `Opened v${pendingUpdate.version} on GitHub. Run git pull in the repo folder to update source.`
+        : `Opened v${pendingUpdate.version} on GitHub Releases.`,
+    };
   }
   pushUpdateState({ state: "downloading", pct: 0, gotMb: 0, totalMb: 0, error: "" });
   const err = await selfupdate.downloadAndApply(
@@ -709,15 +718,13 @@ async function createWindow() {
     await mainWindow.loadURL(engineUrl);
     mainWindow.show();
     mainWindow.focus();
-    // Quiet update check on packaged installs (8s after launch + once every 24h), matching VNCManager.
-    if (app.isPackaged) {
-      setTimeout(() => {
-        runUpdateCheck().catch(() => {});
-      }, 8000);
-      setInterval(() => {
-        runUpdateCheck().catch(() => {});
-      }, 24 * 60 * 60 * 1000).unref();
-    }
+    // Quiet update check on ALL installs (packaged + Mac/Windows source mode), 4s after launch + every 24h.
+    setTimeout(() => {
+      runUpdateCheck().catch(() => {});
+    }, 4000);
+    setInterval(() => {
+      runUpdateCheck().catch(() => {});
+    }, 24 * 60 * 60 * 1000).unref();
   }
 }
 

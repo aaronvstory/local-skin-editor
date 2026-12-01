@@ -435,7 +435,7 @@ export default function PortraitWorkspace({
             type="button"
             onClick={onRun}
             disabled={!promptValue.trim() || running || isDownloading}
-            className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#f5f1e8] py-2.5 text-[12.5px] font-semibold text-[#0d0d0c] hover:bg-white enabled:active:scale-[0.96] disabled:opacity-35 whitespace-nowrap cursor-pointer transition-[background-color,opacity,transform] duration-150"
+            className={`studio-cta flex w-full items-center justify-center gap-2 rounded-lg py-2.5 text-[12.5px] font-semibold disabled:opacity-40 whitespace-nowrap cursor-pointer ${running ? "is-running" : ""}`}
           >
             {running ? (
               <>

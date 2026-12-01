@@ -220,16 +220,17 @@ export default function App() {
   const [confirmDeleteKey, setConfirmDeleteKey] = useState(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
-  // Desktop build version + auto-updater state (from Electron preload IPC when packaged)
+  // Desktop build version + auto-updater state (works in packaged Electron, Mac/dev source, and browser UI)
   const desktop = typeof window !== "undefined" ? window.localSkinDesktop : null;
   const [appUpdate, setAppUpdate] = useState(() => ({
     state: "idle",
-    currentVersion: desktop?.version || "1.4.1",
+    currentVersion: desktop?.version || "1.4.2",
     build: desktop?.build || 0,
     sha: desktop?.sha || "",
     installKind: desktop?.installKind || (desktop ? "desktop" : "browser"),
     availableVersion: null,
     releaseUrl: null,
+    sourceOnly: false,
     pct: 0,
     gotMb: 0,
     totalMb: 0,
@@ -308,9 +309,52 @@ export default function App() {
     return () => clearTimeout(t);
   }, [statusNotice]);
 
+  const cmpSemver = (a, b) => {
+    const clean = (v) => String(v || "").replace(/^v/i, "").split("+")[0].split("-")[0].split(".");
+    const x = clean(a);
+    const y = clean(b);
+    for (let i = 0; i < Math.max(x.length, y.length); i++) {
+      const d = (parseInt(x[i], 10) || 0) - (parseInt(y[i], 10) || 0);
+      if (d) return d;
+    }
+    return 0;
+  };
+
+  const checkGitHubReleaseBrowser = async (curVer) => {
+    try {
+      setAppUpdate((prev) => ({ ...prev, state: "checking", error: "" }));
+      const r = await fetch("https://api.github.com/repos/aaronvstory/local-skin-editor/releases/latest", {
+        headers: { Accept: "application/vnd.github+json" },
+      });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const o = await r.json();
+      const ver = String(o?.tag_name || "").replace(/^v/i, "").trim();
+      if (!ver) return;
+      if (cmpSemver(ver, curVer) > 0) {
+        setAppUpdate((prev) => ({
+          ...prev,
+          state: "available",
+          availableVersion: ver,
+          releaseUrl: o?.html_url || `https://github.com/aaronvstory/local-skin-editor/releases/tag/v${ver}`,
+          sourceOnly: true,
+          error: "",
+        }));
+      } else {
+        setAppUpdate((prev) => ({ ...prev, state: "up_to_date", availableVersion: null, error: "" }));
+      }
+    } catch {
+      setAppUpdate((prev) => ({ ...prev, state: "idle" }));
+    }
+  };
+
   useEffect(() => {
     const desk = typeof window !== "undefined" ? window.localSkinDesktop : null;
-    if (!desk?.getUpdateState) return undefined;
+    if (!desk?.getUpdateState) {
+      const t = setTimeout(() => {
+        checkGitHubReleaseBrowser("1.4.2");
+      }, 3500);
+      return () => clearTimeout(t);
+    }
     desk.getUpdateState().then((st) => {
       if (st) setAppUpdate((prev) => ({ ...prev, ...st }));
     }).catch(() => {});
@@ -322,16 +366,25 @@ export default function App() {
 
   const handleCheckUpdate = async () => {
     const desk = typeof window !== "undefined" ? window.localSkinDesktop : null;
-    if (!desk?.checkForUpdates) return;
+    if (!desk?.checkForUpdates) {
+      await checkGitHubReleaseBrowser(appUpdate.currentVersion || health?.version || "1.4.2");
+      return;
+    }
     const st = await desk.checkForUpdates();
     if (st) setAppUpdate((prev) => ({ ...prev, ...st }));
   };
 
   const handleApplyUpdate = async () => {
     const desk = typeof window !== "undefined" ? window.localSkinDesktop : null;
-    if (!desk?.applyUpdate) return;
+    if (!desk?.applyUpdate) {
+      if (appUpdate.releaseUrl) window.open(appUpdate.releaseUrl, "_blank", "noopener,noreferrer");
+      setStatusNotice(`Opened v${appUpdate.availableVersion} on GitHub. Run git pull in the repo folder to update.`);
+      return;
+    }
     const res = await desk.applyUpdate();
-    if (res && !res.ok && res.error) {
+    if (res && res.ok && res.message) {
+      setStatusNotice(res.message);
+    } else if (res && !res.ok && res.error) {
       setErrorMsg(res.error);
     }
   };
@@ -1236,18 +1289,22 @@ export default function App() {
           <button
             type="button"
             onClick={() => setTab("models")}
-            title={`Version v${appUpdate.currentVersion || health?.version || "1.4.1"}${appUpdate.build ? ` (build ${appUpdate.build}${appUpdate.sha ? ` · ${appUpdate.sha}` : ""})` : ""}`}
+            title={`Version v${appUpdate.currentVersion || health?.version || "1.4.2"}${appUpdate.build ? ` (build ${appUpdate.build}${appUpdate.sha ? ` · ${appUpdate.sha}` : ""})` : ""}`}
             className="hidden sm:inline-flex items-center rounded border border-white/[0.08] bg-[#171715] px-1.5 py-0.5 font-mono-num text-[10px] text-[#bdb7aa] hover:border-[#dfa958]/40 hover:text-[#e6e1d7] whitespace-nowrap cursor-pointer"
           >
-            v{appUpdate.currentVersion || health?.version || "1.4.1"}
+            v{appUpdate.currentVersion || health?.version || "1.4.2"}
             {appUpdate.build ? ` · b${appUpdate.build}` : ""}
           </button>
           {appUpdate.state === "available" && appUpdate.availableVersion && (
             <button
               type="button"
               onClick={handleApplyUpdate}
-              title={`Download and install v${appUpdate.availableVersion} automatically`}
-              className="flex items-center gap-1 rounded-md border border-[#dfa958]/55 bg-[#dfa958]/16 px-2 py-0.5 text-[10.5px] font-semibold text-[#f1d5a5] hover:bg-[#dfa958]/24 whitespace-nowrap cursor-pointer"
+              title={
+                appUpdate.sourceOnly
+                  ? `Open v${appUpdate.availableVersion} on GitHub Releases (run git pull to update source)`
+                  : `Download and install v${appUpdate.availableVersion} automatically`
+              }
+              className="flex items-center gap-1 rounded-md border border-[#dfa958]/60 bg-[#dfa958]/18 px-2 py-0.5 text-[10.5px] font-semibold text-[#f5dca8] hover:bg-[#dfa958]/28 whitespace-nowrap cursor-pointer transition-colors"
             >
               <Download className="h-3 w-3" />
               <span>Update v{appUpdate.availableVersion}</span>
@@ -1333,7 +1390,7 @@ export default function App() {
                     ? `Save directly beside source in ${dirnameFromPath(activeSaveTarget.sourcePath)}`
                     : "Save tagged PNG"
                 }
-                className="flex items-center gap-1.5 rounded-lg bg-[#f5f1e8] px-3 py-1 text-[11.5px] font-semibold text-[#0d0d0c] hover:bg-white enabled:active:scale-[0.96] whitespace-nowrap cursor-pointer transition-[background-color,transform] duration-150"
+                className="studio-cta flex items-center gap-1.5 rounded-lg px-3 py-1 text-[11.5px] font-semibold whitespace-nowrap cursor-pointer"
               >
                 <Save className="h-3.5 w-3.5" />
                 <span>{activeSaveTarget.sourcePath ? "Save Beside Source" : "Save PNG"}</span>
@@ -2037,7 +2094,7 @@ export default function App() {
               <button
                 onClick={runSkinGenerate}
                 disabled={!skinInput || skinRunning || isDownloading}
-                className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#f5f1e8] py-2.5 text-[12.5px] font-semibold text-[#0d0d0c] hover:bg-white enabled:active:scale-[0.96] disabled:opacity-35 whitespace-nowrap cursor-pointer transition-[background-color,opacity,transform] duration-150"
+                className={`studio-cta flex w-full items-center justify-center gap-2 rounded-lg py-2.5 text-[12.5px] font-semibold disabled:opacity-40 whitespace-nowrap cursor-pointer ${skinRunning ? "is-running" : ""}`}
               >
                 {skinRunning ? (
                   <>
@@ -2294,7 +2351,7 @@ export default function App() {
               <button
                 onClick={runExpandGenerate}
                 disabled={!expInput || expRunning || isDownloading}
-                className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#f5f1e8] py-2.5 text-[12.5px] font-semibold text-[#0d0d0c] hover:bg-white enabled:active:scale-[0.96] disabled:opacity-35 whitespace-nowrap cursor-pointer transition-[background-color,opacity,transform] duration-150"
+                className={`studio-cta flex w-full items-center justify-center gap-2 rounded-lg py-2.5 text-[12.5px] font-semibold disabled:opacity-40 whitespace-nowrap cursor-pointer ${expRunning ? "is-running" : ""}`}
               >
                 {expRunning ? (
                   <>
@@ -2345,7 +2402,7 @@ export default function App() {
                   </button>
                   <button
                     onClick={() => setAddOpen((v) => !v)}
-                    className="flex items-center gap-1.5 rounded-lg bg-[#f5f1e8] px-3.5 py-1.5 text-[12px] font-semibold text-[#0d0d0c] hover:bg-white enabled:active:scale-[0.96] whitespace-nowrap cursor-pointer transition-[background-color,transform] duration-150"
+                    className="studio-cta flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[12px] font-semibold whitespace-nowrap cursor-pointer"
                   >
                     <Plus className="h-3.5 w-3.5" />
                     <span>Add Future Model</span>
@@ -2360,7 +2417,7 @@ export default function App() {
                     App Build
                   </span>
                   <span className="font-mono-num font-semibold text-[#f5f1e8] whitespace-nowrap">
-                    v{appUpdate.currentVersion || health?.version || "1.3.0"}
+                    v{appUpdate.currentVersion || health?.version || "1.4.2"}
                     {appUpdate.build ? ` (build ${appUpdate.build})` : ""}
                   </span>
                   {appUpdate.sha && (
@@ -2390,25 +2447,27 @@ export default function App() {
                 </div>
 
                 <div className="flex items-center gap-2">
-                  {desktop?.checkForUpdates && (
-                    <button
-                      type="button"
-                      disabled={appUpdate.state === "checking" || appUpdate.state === "downloading"}
-                      onClick={handleCheckUpdate}
-                      className="flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#171715] px-3 py-1 text-[11.5px] font-medium text-[#d8d3c8] hover:border-white/[0.18] hover:text-[#f5f1e8] disabled:opacity-40 whitespace-nowrap cursor-pointer"
-                    >
-                      <RefreshCw className={`h-3 w-3 ${appUpdate.state === "checking" ? "animate-spin" : ""}`} />
-                      <span>{appUpdate.state === "checking" ? "Checking..." : "Check for Updates"}</span>
-                    </button>
-                  )}
-                  {appUpdate.state === "available" && appUpdate.availableVersion && desktop?.applyUpdate && (
+                  <button
+                    type="button"
+                    disabled={appUpdate.state === "checking" || appUpdate.state === "downloading"}
+                    onClick={handleCheckUpdate}
+                    className="flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#171715] px-3 py-1 text-[11.5px] font-medium text-[#d8d3c8] hover:border-white/[0.18] hover:text-[#f5f1e8] disabled:opacity-40 whitespace-nowrap cursor-pointer"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${appUpdate.state === "checking" ? "animate-spin" : ""}`} />
+                    <span>{appUpdate.state === "checking" ? "Checking..." : "Check for Updates"}</span>
+                  </button>
+                  {appUpdate.state === "available" && appUpdate.availableVersion && (
                     <button
                       type="button"
                       onClick={handleApplyUpdate}
-                      className="flex items-center gap-1.5 rounded-lg bg-[#dfa958] px-3 py-1 text-[11.5px] font-semibold text-[#0d0d0c] hover:bg-[#eab96d] whitespace-nowrap cursor-pointer"
+                      className="studio-cta flex items-center gap-1.5 rounded-lg px-3 py-1 text-[11.5px] font-semibold whitespace-nowrap cursor-pointer"
                     >
                       <Download className="h-3 w-3" />
-                      <span>Install v{appUpdate.availableVersion} &amp; Restart</span>
+                      <span>
+                        {appUpdate.sourceOnly
+                          ? `View v${appUpdate.availableVersion} Release`
+                          : `Install v${appUpdate.availableVersion} & Restart`}
+                      </span>
                     </button>
                   )}
                 </div>
@@ -2579,7 +2638,7 @@ export default function App() {
                   <div className="mt-4 flex justify-end">
                     <button
                       type="submit"
-                      className="rounded-lg bg-[#f5f1e8] px-4 py-1.5 text-[12px] font-semibold text-[#0d0d0c] hover:bg-white cursor-pointer"
+                      className="studio-cta rounded-lg px-4 py-1.5 text-[12px] font-semibold cursor-pointer"
                     >
                       Register Model
                     </button>
@@ -2735,7 +2794,7 @@ export default function App() {
                             <button
                               onClick={() => triggerModelDownload(m.key)}
                               disabled={isDownloading}
-                              className="flex items-center gap-1.5 rounded-lg bg-[#f5f1e8] px-3 py-1.5 text-[11.5px] font-semibold text-[#0d0d0c] hover:bg-white disabled:opacity-40 whitespace-nowrap cursor-pointer"
+                              className="studio-cta flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11.5px] font-semibold disabled:opacity-40 whitespace-nowrap cursor-pointer"
                             >
                               <Download className="h-3.5 w-3.5" />
                               <span>{partialCached ? "Resume Download" : `Download (${m.est_gb} GB)`}</span>

@@ -78,7 +78,7 @@ async function checkLatest({
   const installer =
     platform === "win32" ? pickAsset(o.assets, assetName(version, platform, arch, "exe"), token) : null;
   const zip = pickAsset(o.assets, assetName(version, platform, arch, "zip"), token);
-  if (!installer && !zip) return { error: `no ${platform}/${arch} download attached to v${version}` };
+  const sourceOnly = !installer && !zip;
   return {
     version,
     tag,
@@ -86,6 +86,7 @@ async function checkLatest({
     notes: String((o && o.body) || "").slice(0, 800),
     installer,
     zip,
+    sourceOnly,
   };
 }
 

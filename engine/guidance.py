@@ -99,7 +99,13 @@ def prepare_flux2_id_guidance(
     import torch
 
     dev = getattr(pipe, "_execution_device", None) or (
-        torch.device("cuda") if torch.cuda.is_available() else torch.device("cpu")
+        torch.device("cuda")
+        if torch.cuda.is_available()
+        else (
+            torch.device("mps")
+            if getattr(torch.backends, "mps", None) and torch.backends.mps.is_available()
+            else torch.device("cpu")
+        )
     )
     vae_dtype = getattr(pipe.vae, "dtype", torch.bfloat16)
     tf_dtype = getattr(pipe.transformer, "dtype", vae_dtype)

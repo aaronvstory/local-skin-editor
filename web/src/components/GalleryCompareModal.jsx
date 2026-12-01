@@ -40,7 +40,7 @@ export default function GalleryCompareModal({
           <button
             type="button"
             onClick={() => onSaveItem(itemB)}
-            className="flex items-center gap-1.5 rounded-lg bg-[#f5f1e8] px-3 py-1 text-[11.5px] font-semibold text-[#0d0d0c] hover:bg-white whitespace-nowrap cursor-pointer"
+            className="studio-cta flex items-center gap-1.5 rounded-lg px-3 py-1 text-[11.5px] font-semibold whitespace-nowrap cursor-pointer"
           >
             <Save className="h-3.5 w-3.5" />
             <span>Save B</span>

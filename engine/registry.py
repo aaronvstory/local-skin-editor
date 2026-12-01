@@ -232,6 +232,44 @@ class BaseSkinEngine:
             pass
 
 
+def _configure_mps_safe_pipeline(pipe: Any, dev: Dict[str, Any]) -> None:
+    """Configure diffusers pipeline safely on Apple Silicon MPS without exceeding unified memory.
+
+    Avoids enable_sequential_cpu_offload (which causes MPSGraph thrash/Watchdog crashes on macOS)
+    and avoids .to('mps') on <=36 GB Macs (which pins all 15+ GB weights + activations at once).
+    """
+    import torch
+
+    try:
+        if hasattr(pipe, "vae") and pipe.vae is not None:
+            if hasattr(pipe.vae, "enable_slicing"):
+                pipe.vae.enable_slicing()
+            if hasattr(pipe.vae, "enable_tiling"):
+                pipe.vae.enable_tiling()
+    except Exception:
+        pass
+    try:
+        if hasattr(pipe, "enable_attention_slicing"):
+            pipe.enable_attention_slicing("auto")
+    except Exception:
+        pass
+
+    total_mib = int(dev.get("vram_total_mib", 0) or 0)
+    if total_mib <= 36000:
+        try:
+            pipe.enable_model_cpu_offload(device="mps")
+        except Exception:
+            pipe.to("cpu")
+    else:
+        pipe.to("mps")
+    try:
+        gc.collect()
+        if getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
+            torch.mps.empty_cache()
+    except Exception:
+        pass
+
+
 class Flux2KleinEngine(BaseSkinEngine):
     spec = ModelSpec(
         key="flux2_klein",
@@ -274,15 +312,13 @@ class Flux2KleinEngine(BaseSkinEngine):
             progress_cb("loading", 25, f"Loading {self.spec.label} on {dev['name']}...")
 
         dtype = torch.bfloat16 if dev["backend"] in ("cuda", "mps") else torch.float32
-        self.pipe = Flux2KleinPipeline.from_pretrained(self.spec.repo_id, dtype=dtype)
+        self.pipe = Flux2KleinPipeline.from_pretrained(
+            self.spec.repo_id, dtype=dtype, low_cpu_mem_usage=True
+        )
         if dev["backend"] == "cuda":
             self.pipe.enable_model_cpu_offload()
         elif dev["backend"] == "mps":
-            # Keep peak unified RAM comfortably under 16 GB on M1/M2/M3 Pro Macs.
-            if dev.get("vram_total_mib", 0) <= 20000:
-                self.pipe.enable_sequential_cpu_offload(device="mps")
-            else:
-                self.pipe.to("mps")
+            _configure_mps_safe_pipeline(self.pipe, dev)
         else:
             self.pipe.to("cpu")
 
@@ -658,20 +694,19 @@ class Flux2KleinBaseEngine(Flux2KleinEngine):
         dtype = torch.bfloat16 if dev["backend"] in ("cuda", "mps") else torch.float32
         if is_repo_installed("black-forest-labs/FLUX.2-klein-4B"):
             tf = Flux2Transformer2DModel.from_pretrained(
-                self.spec.repo_id, subfolder="transformer", dtype=dtype
+                self.spec.repo_id, subfolder="transformer", dtype=dtype, low_cpu_mem_usage=True
             )
             self.pipe = Flux2KleinPipeline.from_pretrained(
-                "black-forest-labs/FLUX.2-klein-4B", transformer=tf, dtype=dtype
+                "black-forest-labs/FLUX.2-klein-4B", transformer=tf, dtype=dtype, low_cpu_mem_usage=True
             )
         else:
-            self.pipe = Flux2KleinPipeline.from_pretrained(self.spec.repo_id, dtype=dtype)
+            self.pipe = Flux2KleinPipeline.from_pretrained(
+                self.spec.repo_id, dtype=dtype, low_cpu_mem_usage=True
+            )
         if dev["backend"] == "cuda":
             self.pipe.enable_model_cpu_offload()
         elif dev["backend"] == "mps":
-            if dev.get("vram_total_mib", 0) <= 20000:
-                self.pipe.enable_sequential_cpu_offload(device="mps")
-            else:
-                self.pipe.to("mps")
+            _configure_mps_safe_pipeline(self.pipe, dev)
         else:
             self.pipe.to("cpu")
 
@@ -807,8 +842,13 @@ class QwenImage21TurboEngine(BaseSkinEngine):
             self.pipe.enable_model_cpu_offload()
         else:
             dtype = torch.bfloat16 if dev["backend"] == "mps" else torch.float32
-            self.pipe = QwenImage21Pipeline.from_pretrained(self.spec.repo_id, dtype=dtype)
-            self.pipe.to(dev["backend"] if dev["backend"] == "mps" else "cpu")
+            self.pipe = QwenImage21Pipeline.from_pretrained(
+                self.spec.repo_id, dtype=dtype, low_cpu_mem_usage=True
+            )
+            if dev["backend"] == "mps":
+                _configure_mps_safe_pipeline(self.pipe, dev)
+            else:
+                self.pipe.to("cpu")
 
     def _make_generator(self, seed: int):
         import torch

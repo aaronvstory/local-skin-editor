@@ -52,6 +52,13 @@ test("checkLatest detects newer release and rejects older/equal release", async 
 
   const same = await su.checkLatest({ current: "1.4.0", platform: "win32", arch: "x64", fetch: fakeFetch });
   assert.equal(same, null);
+
+  // macOS/source checkout should still receive sourceOnly update notification when only Windows assets exist
+  const macUpd = await su.checkLatest({ current: "1.3.0", platform: "darwin", arch: "arm64", fetch: fakeFetch });
+  assert.equal(macUpd.version, "1.4.0");
+  assert.equal(macUpd.sourceOnly, true);
+  assert.equal(macUpd.installer, null);
+  assert.equal(macUpd.zip, null);
 });
 
 test("installKind distinguishes nsis, portable, and mac", () => {

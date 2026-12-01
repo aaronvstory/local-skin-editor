@@ -47,7 +47,7 @@ export default function StageHero({
           <button
             type="button"
             onClick={onPrimary}
-            className="flex items-center gap-2 rounded-lg bg-[#f5f1e8] px-4 py-2 text-[12.5px] font-semibold text-[#0d0d0c] shadow-[0_6px_20px_rgba(0,0,0,0.35)] hover:bg-white enabled:active:scale-[0.97] whitespace-nowrap cursor-pointer transition-[background-color,transform] duration-150"
+            className="studio-cta flex items-center gap-2 rounded-lg px-4 py-2 text-[12.5px] font-semibold whitespace-nowrap cursor-pointer"
           >
             <Upload className="h-3.5 w-3.5" />
             <span>{primaryLabel}</span>
