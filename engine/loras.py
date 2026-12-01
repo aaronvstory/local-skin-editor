@@ -41,17 +41,6 @@ BUILTIN_LORAS: List[BuiltinLoraSpec] = [
         description="Paired degradation skin-pore & anti-wax consistency LoRA for FLUX.2 klein 4B.",
     ),
     BuiltinLoraSpec(
-        id="hf_portrait_klein_4b",
-        label="Portrait Realism LoRA (Klein 4B)",
-        repo_id="mberke11/portrait_lora_klein",
-        filename="portrait_lora_klein_3.safetensors",
-        compatible_models=("flux2_klein", "flux2_klein_base"),
-        default_weight=0.70,
-        est_mb=153.3,
-        license="Open Weights",
-        description="Portrait detail LoRA for FLUX.2 klein 4B / Base 4B.",
-    ),
-    BuiltinLoraSpec(
         id="hf_bfs_head_klein_4b",
         label="BFS Head Swap V1 (Klein 4B · MIT)",
         repo_id="Alissonerdx/BFS-Best-Face-Swap",
