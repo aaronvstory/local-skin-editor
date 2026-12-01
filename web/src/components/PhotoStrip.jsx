@@ -12,7 +12,6 @@ import {
 
 const KIND_BADGE = {
   source: { label: "Source", cls: "bg-white/10 text-[#e6e1d7]" },
-  portrait: { label: "Portrait", cls: "bg-[#dfa958]/20 text-[#f5d49b]" },
   edit: { label: "AI Edit", cls: "bg-[#6aa8e8]/20 text-[#b7d9fb]" },
   expand: { label: "Expand", cls: "bg-[#a586e8]/20 text-[#d3c2fa]" },
   skin: { label: "Retouch", cls: "bg-[#5ec28d]/20 text-[#a0e6bf]" },

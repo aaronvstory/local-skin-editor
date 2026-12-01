@@ -3,9 +3,6 @@
 export function shortEngineTag(engineKey) {
   const map = {
     flux2_klein: "klein4b",
-    flux2_klein_base: "klein4b-base",
-    flux2_klein_9b: "klein9b",
-    qwen_image_21_turbo: "qwen21",
     realvisxl: "realvisxl",
   };
   return map[engineKey] || String(engineKey || "local").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 16) || "local";

@@ -147,29 +147,8 @@ export default function App() {
     }
   }, [autoSaveBeside]);
 
-  // Shared active photo reference so users can move one photo across all 4 modes effortlessly
+  // Shared active photo reference so users can move one photo across Skin, Expand, and AI Edit effortlessly
   const [activePhoto, setActivePhoto] = useState(null);
-
-  // Portrait Gen state
-  const [portInput, setPortInput] = useState(null);
-  const [portModel, setPortModel] = useState("flux2_klein");
-  const [portSigmaLie, setPortSigmaLie] = useState(false);
-  const [portSigmaFactor, setPortSigmaFactor] = useState(-0.04);
-  const [portLoraId, setPortLoraId] = useState("");
-  const [portLoraScale, setPortLoraScale] = useState(0.75);
-  const [portSlots, setPortSlots] = useState([]);
-  const [portSlotNum, setPortSlotNum] = useState(1);
-  const [portTitle, setPortTitle] = useState("");
-  const [portPrompt, setPortPrompt] = useState("");
-  const [portDirty, setPortDirty] = useState(false);
-  const [portSavingSlot, setPortSavingSlot] = useState(false);
-  const [portJustSaved, setPortJustSaved] = useState(false);
-  const [portAspect, setPortAspect] = useState("3:4");
-  const [portSteps, setPortSteps] = useState(4);
-  const [portSeedText, setPortSeedText] = useState("");
-  const [portRunning, setPortRunning] = useState(false);
-  const [portResult, setPortResult] = useState(null);
-  const [portHistory, setPortHistory] = useState([]);
 
   // AI Edit state
   const [editInput, setEditInput] = useState(null);
@@ -239,7 +218,7 @@ export default function App() {
   const desktop = typeof window !== "undefined" ? window.localSkinDesktop : null;
   const [appUpdate, setAppUpdate] = useState(() => ({
     state: "idle",
-    currentVersion: desktop?.version || "1.5.0",
+    currentVersion: desktop?.version || "1.4.4",
     build: desktop?.build || 0,
     sha: desktop?.sha || "",
     installKind: desktop?.installKind || (desktop ? "desktop" : "browser"),
@@ -252,7 +231,6 @@ export default function App() {
     error: "",
   }));
 
-  const portFileRef = useRef(null);
   const editFileRef = useRef(null);
   const editRef2FileRef = useRef(null);
   const skinFileRef = useRef(null);
@@ -271,18 +249,9 @@ export default function App() {
   }, [health]);
 
   const applyPromptsPayload = (p, { forceSyncEditors = false } = {}) => {
-    const pSlots = p?.portrait_slots || [];
     const eSlots = p?.edit_slots || [];
-    setPortSlots(pSlots);
     setEditSlots(eSlots);
     if (!promptsLoadedRef.current || forceSyncEditors) {
-      const curP = pSlots.find((s) => s.slot === portSlotNum) || pSlots[0];
-      if (curP) {
-        setPortSlotNum(curP.slot);
-        setPortTitle(curP.title);
-        setPortPrompt(curP.prompt);
-        setPortDirty(false);
-      }
       const curE = eSlots.find((s) => s.slot === editSlotNum) || eSlots[0];
       if (curE) {
         setEditSlotNum(curE.slot);
@@ -366,7 +335,7 @@ export default function App() {
     const desk = typeof window !== "undefined" ? window.localSkinDesktop : null;
     if (!desk?.getUpdateState) {
       const t = setTimeout(() => {
-        checkGitHubReleaseBrowser("1.5.0");
+        checkGitHubReleaseBrowser("1.4.4");
       }, 3500);
       return () => clearTimeout(t);
     }
@@ -382,7 +351,7 @@ export default function App() {
   const handleCheckUpdate = async () => {
     const desk = typeof window !== "undefined" ? window.localSkinDesktop : null;
     if (!desk?.checkForUpdates) {
-      await checkGitHubReleaseBrowser(appUpdate.currentVersion || health?.version || "1.5.0");
+      await checkGitHubReleaseBrowser(appUpdate.currentVersion || health?.version || "1.4.4");
       return;
     }
     const st = await desk.checkForUpdates();
@@ -439,10 +408,7 @@ export default function App() {
   const setInputForTab = (targetTab, payload) => {
     if (!payload) return;
     setActivePhoto(payload);
-    if (targetTab === "portrait") {
-      setPortInput(payload);
-      setPortResult(null);
-    } else if (targetTab === "edit") {
+    if (targetTab === "edit") {
       setEditInput(payload);
       setEditResult(null);
     } else if (targetTab === "expand") {
@@ -548,8 +514,7 @@ export default function App() {
       setLoras(res.loras || []);
       const newId = res.lora?.id || "";
       if (newId) {
-        if (tab === "portrait") setPortLoraId(newId);
-        else if (tab === "edit") setEditLoraId(newId);
+        if (tab === "edit") setEditLoraId(newId);
         else if (tab === "skin") setSkinLoraId(newId);
       }
       setStatusNotice(`Imported LoRA: ${res.lora?.label || "local .safetensors"}`);
@@ -609,7 +574,6 @@ export default function App() {
         if (idx === 0) {
           setActivePhoto(payload);
           const curEmpty =
-            (tab === "portrait" && !portInput) ||
             (tab === "edit" && !editInput) ||
             (tab === "expand" && !expInput) ||
             (tab === "skin" && !skinInput);
@@ -637,8 +601,7 @@ export default function App() {
       setInputForTab(targetTab, payload);
       return;
     }
-    if (targetTab === "portrait") portFileRef.current?.click();
-    else if (targetTab === "edit") editFileRef.current?.click();
+    if (targetTab === "edit") editFileRef.current?.click();
     else if (targetTab === "expand") expFileRef.current?.click();
     else skinFileRef.current?.click();
   };
@@ -660,7 +623,6 @@ export default function App() {
         if (idx === 0) {
           setActivePhoto(payload);
           const curEmpty =
-            (tab === "portrait" && !portInput) ||
             (tab === "edit" && !editInput) ||
             (tab === "expand" && !expInput) ||
             (tab === "skin" && !skinInput);
@@ -673,10 +635,8 @@ export default function App() {
   };
 
   const skinModels = models.filter((m) => m.role === "skin");
-  const portraitModels = models.filter((m) => m.role === "skin" && m.supports_portrait !== false && m.key !== "realvisxl");
   const editModels = models.filter((m) => m.role === "skin" && m.supports_edit !== false && m.key !== "realvisxl");
   const selectedModelSpec = models.find((m) => m.key === skinModel);
-  const selectedPortModelSpec = models.find((m) => m.key === portModel);
   const selectedEditModelSpec = models.find((m) => m.key === editModel);
   const kleinSpec = models.find((m) => m.key === "flux2_klein");
   const expandLoraSpec = models.find((m) => m.key === "flux2_klein_outpaint");
@@ -690,57 +650,6 @@ export default function App() {
         include_expand_lora: true,
       });
       setDownload(st);
-    } catch (e) {
-      setErrorMsg(e.message);
-    }
-  };
-
-  const selectPortSlot = (slotNum) => {
-    const found = portSlots.find((s) => s.slot === slotNum);
-    setPortSlotNum(slotNum);
-    setPortTitle(found?.title || `Slot ${slotNum}`);
-    setPortPrompt(found?.prompt || "");
-    setPortDirty(false);
-    setPortJustSaved(false);
-  };
-
-  const savePortSlot = async () => {
-    setPortSavingSlot(true);
-    setErrorMsg("");
-    try {
-      const res = await apiPost(baseUrl, "/v1/prompts/save", {
-        kind: "portrait",
-        slot: portSlotNum,
-        title: portTitle,
-        prompt: portPrompt,
-      });
-      setPortSlots(res.portrait_slots || []);
-      setPortDirty(false);
-      setPortJustSaved(true);
-      setStatusNotice(`Saved Portrait slot ${portSlotNum}.`);
-      setTimeout(() => setPortJustSaved(false), 1800);
-    } catch (e) {
-      setErrorMsg(e.message);
-    } finally {
-      setPortSavingSlot(false);
-    }
-  };
-
-  const resetPortSlot = async () => {
-    setErrorMsg("");
-    try {
-      const res = await apiPost(baseUrl, "/v1/prompts/reset", {
-        kind: "portrait",
-        slot: portSlotNum,
-      });
-      const updated = (res.portrait_slots || []).find((s) => s.slot === portSlotNum);
-      setPortSlots(res.portrait_slots || []);
-      if (updated) {
-        setPortTitle(updated.title);
-        setPortPrompt(updated.prompt);
-      }
-      setPortDirty(false);
-      setStatusNotice(`Reset Portrait slot ${portSlotNum} to default.`);
     } catch (e) {
       setErrorMsg(e.message);
     }
@@ -794,69 +703,6 @@ export default function App() {
       setStatusNotice(`Reset AI Edit slot ${editSlotNum} to default.`);
     } catch (e) {
       setErrorMsg(e.message);
-    }
-  };
-
-  const runPortraitGenerate = async () => {
-    if (!portPrompt.trim() || portRunning) return;
-    setErrorMsg("");
-    if (selectedPortModelSpec && !selectedPortModelSpec.installed) {
-      await triggerModelDownload(portModel);
-      return;
-    }
-    setPortRunning(true);
-    setProgress({ stage: "preparing", pct: 6, detail: `Preparing ${selectedPortModelSpec?.label || "local"} portrait generation...` });
-    try {
-      const seedVal = portSeedText.trim() === "" ? -1 : parseInt(portSeedText, 10);
-      const res = await apiPost(baseUrl, "/v1/portrait/generate", {
-        image_b64: portInput?.uri || null,
-        prompt: portPrompt,
-        aspect: portAspect,
-        steps: portSteps,
-        seed: Number.isFinite(seedVal) ? seedVal : -1,
-        engine: portModel,
-        sigma_lie_enabled: portSigmaLie,
-        sigma_lie_factor: portSigmaFactor,
-        lora_id: portLoraId || null,
-        lora_scale: portLoraScale,
-      });
-      const srcPath = portInput?.path || "";
-      const taggedName = buildTaggedFilename({
-        sourceName: portInput?.name || "portrait",
-        mode: "portrait",
-        engineKey: portModel,
-        aspect: portAspect,
-        sigmaLie: portSigmaLie,
-        loraId: portLoraId,
-        identityCos: res.identity_cos,
-        seed: res.seed,
-      });
-      const enriched = { ...res, sourcePath: srcPath, taggedFilename: taggedName };
-      setPortResult(enriched);
-      setPortHistory((prev) => [enriched, ...prev].slice(0, 14));
-      setActivePhoto({ name: taggedName, uri: res.full_uri, path: srcPath });
-      pushGalleryItem({
-        kind: "portrait",
-        name: taggedName,
-        label: `${shortEngineTag(portModel)} · s${res.seed % 10000}`,
-        uri: res.full_uri,
-        thumbUri: res.preview_uri,
-        sourcePath: srcPath,
-        identityCos: res.identity_cos,
-        filename: taggedName,
-      });
-      if (autoSaveBeside && srcPath) {
-        await savePhotoSmart({ uri: res.full_uri, filename: taggedName, sourcePath: srcPath });
-      }
-      refreshState();
-    } catch (e) {
-      if (String(e.message).startsWith("MODEL_NOT_INSTALLED:")) {
-        await triggerModelDownload(e.message.split(":")[1]);
-      } else {
-        setErrorMsg(e.message);
-      }
-    } finally {
-      setPortRunning(false);
     }
   };
 
@@ -931,7 +777,7 @@ export default function App() {
     const payload = { name: name || "studio_image.png", uri, path: sourcePath || activePhoto?.path || "" };
     setInputForTab(destTab, payload);
     setTab(destTab);
-    const labelMap = { portrait: "Portrait Ref", edit: "AI Edit", expand: "Expand", skin: "Retouch" };
+    const labelMap = { edit: "AI Edit", expand: "Expand", skin: "Retouch" };
     setStatusNotice(`Loaded into ${labelMap[destTab] || destTab}.`);
   };
 
@@ -1182,31 +1028,25 @@ export default function App() {
   const zoomOutPct = (expZoomOut / 35) * 100;
 
   const activeSaveTarget =
-    tab === "portrait" && portResult
+    tab === "edit" && editResult
       ? {
-          uri: portResult.full_uri,
-          filename: portResult.taggedFilename || `portrait_${portResult.seed}_${portResult.job_id}.png`,
-          sourcePath: portResult.sourcePath || portInput?.path || "",
+          uri: editResult.full_uri,
+          filename: editResult.taggedFilename || `edit_${editResult.seed}_${editResult.job_id}.png`,
+          sourcePath: editResult.sourcePath || editInput?.path || "",
         }
-      : tab === "edit" && editResult
+      : tab === "skin" && skinResult
         ? {
-            uri: editResult.full_uri,
-            filename: editResult.taggedFilename || `edit_${editResult.seed}_${editResult.job_id}.png`,
-            sourcePath: editResult.sourcePath || editInput?.path || "",
+            uri: skinResult.full_uri,
+            filename: skinResult.taggedFilename || `skin_${skinResult.engine}_${skinResult.job_id}.png`,
+            sourcePath: skinResult.sourcePath || skinInput?.path || "",
           }
-        : tab === "skin" && skinResult
+        : tab === "expand" && expResult
           ? {
-              uri: skinResult.full_uri,
-              filename: skinResult.taggedFilename || `skin_${skinResult.engine}_${skinResult.job_id}.png`,
-              sourcePath: skinResult.sourcePath || skinInput?.path || "",
+              uri: expResult.full_uri,
+              filename: expResult.taggedFilename || `expand_${expAspect.replace(":", "x")}_${expResult.job_id}.png`,
+              sourcePath: expResult.sourcePath || expInput?.path || "",
             }
-          : tab === "expand" && expResult
-            ? {
-                uri: expResult.full_uri,
-                filename: expResult.taggedFilename || `expand_${expAspect.replace(":", "x")}_${expResult.job_id}.png`,
-                sourcePath: expResult.sourcePath || expInput?.path || "",
-              }
-            : null;
+          : null;
 
   const compareItemA = compareIds[0] ? gallery.find((x) => x.id === compareIds[0]) : null;
   const compareItemB = compareIds[1] ? gallery.find((x) => x.id === compareIds[1]) : null;
@@ -1214,19 +1054,6 @@ export default function App() {
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#0a0a09] text-[#f5f1e8]">
       {/* Hidden File Inputs */}
-      <input
-        ref={portFileRef}
-        type="file"
-        accept="image/*"
-        className="hidden"
-        onChange={(e) => {
-          readFileInto(e.target.files?.[0], (p) => {
-            setPortInput(p);
-            setPortResult(null);
-          });
-          e.target.value = "";
-        }}
-      />
       <input
         ref={editFileRef}
         type="file"
@@ -1303,10 +1130,10 @@ export default function App() {
           <button
             type="button"
             onClick={() => setTab("models")}
-            title={`Version v${appUpdate.currentVersion || health?.version || "1.5.0"}${appUpdate.build ? ` (build ${appUpdate.build}${appUpdate.sha ? ` · ${appUpdate.sha}` : ""})` : ""}`}
+            title={`Version v${appUpdate.currentVersion || health?.version || "1.4.4"}${appUpdate.build ? ` (build ${appUpdate.build}${appUpdate.sha ? ` · ${appUpdate.sha}` : ""})` : ""}`}
             className="hidden sm:inline-flex items-center rounded border border-white/[0.08] bg-[#171715] px-1.5 py-0.5 font-mono-num text-[10px] text-[#bdb7aa] hover:border-[#dfa958]/40 hover:text-[#e6e1d7] whitespace-nowrap cursor-pointer"
           >
-            v{appUpdate.currentVersion || health?.version || "1.5.0"}
+            v{appUpdate.currentVersion || health?.version || "1.4.4"}
             {appUpdate.build ? ` · b${appUpdate.build}` : ""}
           </button>
           {appUpdate.state === "available" && appUpdate.availableVersion && (
@@ -2380,7 +2207,7 @@ export default function App() {
                     App Build
                   </span>
                   <span className="font-mono-num font-semibold text-[#f5f1e8] whitespace-nowrap">
-                    v{appUpdate.currentVersion || health?.version || "1.5.0"}
+                    v{appUpdate.currentVersion || health?.version || "1.4.4"}
                     {appUpdate.build ? ` (build ${appUpdate.build})` : ""}
                   </span>
                   {appUpdate.sha && (

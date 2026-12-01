@@ -1,13 +1,13 @@
 {
   "name": "local-skin-editor-desktop",
   "productName": "Local Skin Editor",
-  "version": "1.5.0",
+  "version": "1.4.4",
   "author": "aaronvstory",
   "repository": {
     "type": "git",
     "url": "https://github.com/aaronvstory/local-skin-editor.git"
   },
-  "description": "100% local FLUX.2 klein 4B Portrait, AI Edit, Skin Realism, and Generative Expand desktop studio for Windows and macOS ($0, zero cloud).",
+  "description": "100% local FLUX.2 klein 4B Skin Realism, Generative Expand, and AI Edit desktop studio for Windows and macOS ($0, zero cloud).",
   "main": "main.js",
   "scripts": {
     "start": "electron .",

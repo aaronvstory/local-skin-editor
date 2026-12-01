@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { ChevronDown, ChevronRight, FolderPlus, SlidersHorizontal, Sparkles } from "lucide-react";
 
 export default function ResearchControls({
-  mode = "skin", // "skin" | "edit" | "portrait"
+  mode = "skin", // "skin" | "edit"
   advancedMode = false,
   onToggleAdvanced,
   models = [],
@@ -40,7 +40,7 @@ export default function ResearchControls({
       (lr) =>
         lr.installed &&
         (lr.compatible_models || []).includes(selectedModel) &&
-        ["hf_f2k_4b_consist", "hf_elusarca_detail_9b", "hf_realism_engine_v2_9b"].includes(lr.id)
+        ["hf_f2k_4b_consist"].includes(lr.id)
     ) || null;
 
   const activeSimplePreset = (() => {

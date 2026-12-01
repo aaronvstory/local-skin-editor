@@ -18,41 +18,49 @@ def store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def test_defaults_come_from_selfie_gen_template():
-    assert len(ps.DEFAULT_PORTRAIT_SLOTS) == 10 and len(ps.DEFAULT_EDIT_SLOTS) == 10
-    assert all(s["prompt"] for s in ps.DEFAULT_PORTRAIT_SLOTS)
+    assert len(ps.DEFAULT_EDIT_SLOTS) == 10
+    assert not hasattr(ps, "DEFAULT_PORTRAIT_SLOTS")
     assert ps.DEFAULT_EDIT_SLOTS[0]["title"] == "De-AI / Natural skin"
 
 
 def test_old_rev_reseeds_unedited_slots_keeps_edited_and_backs_up(store: Path):
     legacy = _legacy_default()
     old = {
-        "portrait_slots": [
+        "portrait_slots": [{"slot": 1, "title": "Old", "prompt": "legacy portrait"}],
+        "edit_slots": [
             {"slot": 1, "title": legacy["title"], "prompt": legacy["prompt"]},
-            {"slot": 2, "title": "Mine", "prompt": "my own prompt", "edited": True},
+            {"slot": 2, "title": "Mine", "prompt": "my own edit prompt", "edited": True},
         ],
-        "edit_slots": [],
     }
     store.write_text(json.dumps(old), encoding="utf-8")
 
     data = ps.load_prompts()
 
-    assert data["portrait_slots"][0]["prompt"] == ps.DEFAULT_PORTRAIT_SLOTS[0]["prompt"]
-    assert data["portrait_slots"][1]["prompt"] == "my own prompt"
+    assert "portrait_slots" not in data
+    assert data["edit_slots"][0]["prompt"] == ps.DEFAULT_EDIT_SLOTS[0]["prompt"]
+    assert data["edit_slots"][1]["prompt"] == "my own edit prompt"
     assert json.loads(store.read_text())["defaults_rev"] == ps.DEFAULTS_REV
     assert (store.parent / f"{ps._PROMPTS_FILE}.bak-rev1").is_file()
 
 
 def test_saved_slot_is_marked_edited_and_survives_next_reseed(store: Path):
     ps.load_prompts()
-    ps.save_prompt_slot(kind="portrait", slot=3, title="T", prompt="custom")
+    ps.save_prompt_slot(kind="edit", slot=3, title="T", prompt="custom")
     raw = json.loads(store.read_text())
     raw["defaults_rev"] = ps.DEFAULTS_REV - 1
     store.write_text(json.dumps(raw), encoding="utf-8")
 
     data = ps.load_prompts()
 
-    assert data["portrait_slots"][2]["prompt"] == "custom"
-    assert data["portrait_slots"][2]["edited"] is True
+    assert data["edit_slots"][2]["prompt"] == "custom"
+    assert data["edit_slots"][2]["edited"] is True
+
+
+def test_portrait_kind_rejected(store: Path):
+    with pytest.raises(ValueError):
+        ps.save_prompt_slot(kind="portrait", slot=1, title="T", prompt="p")
+    with pytest.raises(ValueError):
+        ps.reset_prompt_slots(kind="portrait", slot=1)
 
 
 def test_current_rev_file_is_left_alone(store: Path):
@@ -67,38 +75,38 @@ def test_current_rev_file_is_left_alone(store: Path):
 
 
 def _legacy_default() -> dict:
-    """A rev-1 default slot exactly as builds before defaults_rev shipped it."""
+    """A rev-1 default edit slot exactly as builds before defaults_rev shipped it."""
     import subprocess
 
     old_src = subprocess.check_output(["git", "show", "d377bc2:engine/prompts_store.py"], text=True)
     ns: dict = {}
-    start = old_src.index("DEFAULT_PORTRAIT_SLOTS")
-    end = old_src.index("DEFAULT_EDIT_SLOTS")
+    start = old_src.index("DEFAULT_EDIT_SLOTS")
+    end = old_src.index("\n\ndef _prompts_path", start)
     exec("from typing import Any, Dict, List\n" + old_src[start:end], ns)
-    return ns["DEFAULT_PORTRAIT_SLOTS"][0]
+    return ns["DEFAULT_EDIT_SLOTS"][0]
 
 
 def test_rev1_custom_slot_without_flag_is_kept_and_untouched_legacy_default_reseeded(store: Path):
     legacy = _legacy_default()
     old = {
-        "portrait_slots": [
+        "edit_slots": [
             {"slot": 1, "title": legacy["title"], "prompt": legacy["prompt"]},
-            {"slot": 4, "title": "My tuned prompt", "prompt": "hand written"},
+            {"slot": 4, "title": "My tuned edit", "prompt": "hand written"},
         ]
     }
     store.write_text(json.dumps(old), encoding="utf-8")
 
     data = ps.load_prompts()
 
-    assert data["portrait_slots"][0]["prompt"] == ps.DEFAULT_PORTRAIT_SLOTS[0]["prompt"]
-    assert data["portrait_slots"][3]["prompt"] == "hand written"
-    assert data["portrait_slots"][3]["edited"] is True
+    assert data["edit_slots"][0]["prompt"] == ps.DEFAULT_EDIT_SLOTS[0]["prompt"]
+    assert data["edit_slots"][3]["prompt"] == "hand written"
+    assert data["edit_slots"][3]["edited"] is True
 
 
 def test_existing_backup_is_never_overwritten(store: Path):
     backup = store.parent / f"{ps._PROMPTS_FILE}.bak-rev1"
     backup.write_text("ORIGINAL", encoding="utf-8")
-    store.write_text(json.dumps({"portrait_slots": []}), encoding="utf-8")
+    store.write_text(json.dumps({"edit_slots": []}), encoding="utf-8")
 
     ps.load_prompts()
 
@@ -106,7 +114,7 @@ def test_existing_backup_is_never_overwritten(store: Path):
 
 
 def test_failed_backup_serves_old_slots_and_writes_nothing(store: Path, monkeypatch: pytest.MonkeyPatch):
-    old = {"portrait_slots": [{"slot": 4, "title": "Mine", "prompt": "keep me"}]}
+    old = {"edit_slots": [{"slot": 4, "title": "Mine", "prompt": "keep me"}]}
     store.write_text(json.dumps(old), encoding="utf-8")
     before = store.read_text()
 
@@ -116,12 +124,12 @@ def test_failed_backup_serves_old_slots_and_writes_nothing(store: Path, monkeypa
     monkeypatch.setattr(ps.shutil, "copy2", _fail)
     data = ps.load_prompts()
 
-    assert data["portrait_slots"][3]["prompt"] == "keep me"
+    assert data["edit_slots"][3]["prompt"] == "keep me"
     assert store.read_text() == before
 
 
 def test_non_int_rev_is_treated_as_rev1(store: Path):
-    store.write_text(json.dumps({"defaults_rev": "../x", "portrait_slots": []}), encoding="utf-8")
+    store.write_text(json.dumps({"defaults_rev": "../x", "edit_slots": []}), encoding="utf-8")
 
     ps.load_prompts()
 
@@ -165,10 +173,10 @@ def test_mps_readout_failure_never_changes_backend():
 
 
 def test_newer_rev_file_is_not_downgrade_reseeded(store: Path):
-    newer = {"defaults_rev": ps.DEFAULTS_REV + 1, "portrait_slots": [{"slot": 1, "title": "Future", "prompt": "from newer build"}]}
+    newer = {"defaults_rev": ps.DEFAULTS_REV + 1, "edit_slots": [{"slot": 1, "title": "Future", "prompt": "from newer build"}]}
     store.write_text(json.dumps(newer), encoding="utf-8")
 
     data = ps.load_prompts()
 
-    assert data["portrait_slots"][0]["prompt"] == "from newer build"
+    assert data["edit_slots"][0]["prompt"] == "from newer build"
     assert not list(store.parent.glob("*.bak-rev*"))
