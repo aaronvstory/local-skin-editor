@@ -58,3 +58,7 @@ nul
 
 !electron/assets/icon.png
 !web/public/favicon.png
+
+# prompt-slot migration backups and the mflux scratch venv
+studio_prompts.json.bak-*
+.venv-mflux/

@@ -319,6 +319,13 @@ export default function ResearchControls({
         </div>
       )}
 
+      {curSpec && (mode === "skin" || mode === "edit") && (!supportsSigma || !supportsId) && (
+        <p className="text-[10.5px] leading-snug text-[#8f897d]">
+          {[!supportsSigma && "Sigma-Lie", !supportsId && "ID Lock"].filter(Boolean).join(" and ")} off:{" "}
+          {curSpec.label} does not support {!supportsSigma && !supportsId ? "them" : "it"}.
+        </p>
+      )}
+
       {/* Optional LoRA Adapter Selector + Local .safetensors Import */}
       {supportsLora && (
         <div>

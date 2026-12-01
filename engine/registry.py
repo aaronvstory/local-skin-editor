@@ -72,6 +72,31 @@ SKIN_PROMPTS = {
 EXPAND_PROMPT_DEFAULT = "Fill the green spaces according to the image"
 
 
+def skin_prompt(realism: float, mode: str) -> str:
+    """Skin-texture edit prompt shared by the CUDA/MPS and MLX klein engines."""
+    intensity_phrase = (
+        "subtle, light"
+        if realism <= 0.6
+        else ("balanced, natural" if realism <= 1.8 else "strong, highly detailed")
+    )
+    mode_phrase = (
+        "pronounced pores and realistic micro-texture"
+        if mode == "heavy"
+        else "subtle pores keeping identity identical"
+    )
+    base_prompt = SKIN_PROMPTS.get(mode, SKIN_PROMPTS["standard"])
+    return (
+        f"Keep the exact same person, pose, lighting, and framing. "
+        f"Apply {intensity_phrase} real skin texture with {mode_phrase}: {base_prompt}."
+    )
+
+
+def expand_prompt(prompt: Optional[str]) -> str:
+    """Outpaint prompt: the fal LoRA is trained on 'fill the green spaces', so always keep that cue."""
+    eff = (prompt or "").strip() or EXPAND_PROMPT_DEFAULT
+    return eff if "green" in eff.lower() else f"{EXPAND_PROMPT_DEFAULT}. {eff}"
+
+
 def _snap16(val: int, lo: int = 512, hi: int = 1408) -> int:
     v = max(lo, min(hi, int(round(val / 16.0) * 16)))
     return v
@@ -398,21 +423,7 @@ class Flux2KleinEngine(BaseSkinEngine):
         eff_steps = int(steps) if steps is not None else int(self.spec.steps)
         eff_steps = max(2, min(40, eff_steps))
         guidance_scale = float(self.spec.default_guidance_scale)
-        intensity_phrase = (
-            "subtle, light"
-            if realism <= 0.6
-            else ("balanced, natural" if realism <= 1.8 else "strong, highly detailed")
-        )
-        mode_phrase = (
-            "pronounced pores and realistic micro-texture"
-            if mode == "heavy"
-            else "subtle pores keeping identity identical"
-        )
-        base_prompt = SKIN_PROMPTS.get(mode, SKIN_PROMPTS["standard"])
-        prompt = (
-            f"Keep the exact same person, pose, lighting, and framing. "
-            f"Apply {intensity_phrase} real skin texture with {mode_phrase}: {base_prompt}."
-        )
+        prompt = skin_prompt(realism, mode)
 
         gen = self._make_generator(seed)
         init_latents = None
@@ -471,9 +482,7 @@ class Flux2KleinEngine(BaseSkinEngine):
         self._set_outpaint_mode(True, lora_scale=lora_scale)
         w, h = green_canvas_pil.size
         steps = 4
-        eff_prompt = (prompt or "").strip() or EXPAND_PROMPT_DEFAULT
-        if "green" not in eff_prompt.lower():
-            eff_prompt = f"{EXPAND_PROMPT_DEFAULT}. {eff_prompt}"
+        eff_prompt = expand_prompt(prompt)
 
         def _cb(_pipe, step_idx, _t, kwargs):
             if step_cb:
@@ -869,3 +878,14 @@ def list_models_status() -> List[Dict[str, Any]]:
 
 
 load_custom_models()
+
+
+def _use_mlx_klein_on_apple_silicon() -> None:
+    # Late import: engine.mlx_klein subclasses Flux2KleinEngine from this module.
+    from engine.mlx_klein import MlxKleinEngine, mlx_backend_available
+
+    if mlx_backend_available():
+        register_engine(MlxKleinEngine)
+
+
+_use_mlx_klein_on_apple_silicon()

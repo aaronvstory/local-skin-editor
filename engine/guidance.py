@@ -88,6 +88,15 @@ def sigma_lie_context(
         handle.remove()
 
 
+def seeded_randn(shape: Tuple[int, ...], generator: Any, device: Any, dtype: Any) -> Any:
+    """Sample on the generator's own device, then move. torch.randn refuses a CPU generator
+    with device='mps', and the engines keep a CPU generator on MPS for reproducible seeds."""
+    import torch
+
+    gen_dev = generator.device if generator is not None else device
+    return torch.randn(shape, generator=generator, device=gen_dev, dtype=dtype).to(device)
+
+
 def prepare_flux2_id_guidance(
     pipe: Any,
     ref_pil: Image.Image,
@@ -124,7 +133,7 @@ def prepare_flux2_id_guidance(
     lat_w = 2 * (int(width) // (pipe.vae_scale_factor * 2))
     num_channels = int(pipe.transformer.config.in_channels) // 4
     shape_4d = (1, num_channels * 4, lat_h // 2, lat_w // 2)
-    init_latents_4d = torch.randn(shape_4d, generator=generator, device=dev, dtype=tf_dtype)
+    init_latents_4d = seeded_randn(shape_4d, generator, dev, tf_dtype)
     z0_cpu = pipe._pack_latents(init_latents_4d).detach().cpu()
 
     ref_resized = ref_pil.convert("RGB")
