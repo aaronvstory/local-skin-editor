@@ -577,9 +577,10 @@ def _run_skin_sync(req: SkinEnhanceReq, job_id: str) -> Dict[str, Any]:
                 "mode": req.mode,
                 "realism": req.realism,
                 "texture": req.texture,
-                "sigma_lie_enabled": req.sigma_lie_enabled,
+                # Report what ran, not what was asked: MLX on Mac has neither feature.
+                "sigma_lie_enabled": req.sigma_lie_enabled and spec.supports_sigma_lie,
                 "sigma_lie_factor": req.sigma_lie_factor,
-                "id_guidance_enabled": req.id_guidance_enabled,
+                "id_guidance_enabled": req.id_guidance_enabled and spec.supports_id_guidance,
                 "id_guidance_strength": req.id_guidance_strength,
                 "lora_id": req.lora_id,
                 "locked": sorted(locked),
