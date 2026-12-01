@@ -213,7 +213,10 @@ def test_v14_models_and_loras_api(tmp_path, monkeypatch):
 
     lr = client.get("/v1/loras")
     assert lr.status_code == 200
-    assert len(lr.json()["loras"]) >= 2
+    lora_ids = {x["id"] for x in lr.json()["loras"]}
+    assert {"hf_f2k_4b_consist", "hf_portrait_klein_4b", "hf_bfs_head_klein_4b", "hf_realism_engine_v2_9b"}.issubset(lora_ids)
+    # Detail-Daemon fade_pct smoothly tapers scale at window boundaries
+    assert abs(compute_sigma_lie_scale(0.75, factor=-0.10, start_pct=0.20, end_pct=0.80, fade_pct=0.10) - 0.95) < 1e-6
 
     fake_lora = tmp_path / "my_skin_lora.safetensors"
     fake_lora.write_bytes(b"FAKE_LORA_BYTES")

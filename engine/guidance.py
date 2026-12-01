@@ -24,6 +24,7 @@ def compute_sigma_lie_scale(
     factor: float,
     start_pct: float = 0.20,
     end_pct: float = 0.80,
+    fade_pct: float = 0.0,
 ) -> float:
     """Return multiplicative factor for normalized flow timestep t_norm in [0, 1].
 
@@ -31,6 +32,7 @@ def compute_sigma_lie_scale(
     (pure noise) toward 0.0 (clean). Denoising progress is (1.0 - t_norm).
     Negative factor (e.g. -0.05) tells the model the image is slightly cleaner
     than it is, boosting micro-texture without altering the scheduler step.
+    Optional fade_pct > 0 applies a Detail-Daemon linear taper at the window edges.
     """
     if abs(factor) < 1e-6:
         return 1.0
@@ -38,7 +40,13 @@ def compute_sigma_lie_scale(
     lo = min(float(start_pct), float(end_pct))
     hi = max(float(start_pct), float(end_pct))
     if lo <= progress <= hi:
-        return max(0.5, min(1.5, 1.0 + float(factor)))
+        weight = 1.0
+        f = max(0.0, float(fade_pct))
+        if f > 1e-6:
+            d_lo = (progress - lo) / f
+            d_hi = (hi - progress) / f
+            weight = max(0.0, min(1.0, d_lo, d_hi))
+        return max(0.5, min(1.5, 1.0 + float(factor) * weight))
     return 1.0
 
 
