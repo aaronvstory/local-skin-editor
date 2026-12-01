@@ -1,11 +1,12 @@
 import React, { useState } from "react";
-import { Camera, Dices, ImagePlus, Loader2, Sparkles, Upload, X } from "lucide-react";
+import { Camera, Dices, Loader2, X } from "lucide-react";
 import CompareCanvas from "./CompareCanvas.jsx";
 import GenerationOverlay from "./GenerationOverlay.jsx";
 import HandoffBar from "./HandoffBar.jsx";
 import PromptSlotPanel from "./PromptSlotPanel.jsx";
 import ResearchControls from "./ResearchControls.jsx";
 import ResizableInspector from "./ResizableInspector.jsx";
+import StageHero from "./StageHero.jsx";
 
 export default function PortraitWorkspace({
   refInput,
@@ -75,7 +76,7 @@ export default function PortraitWorkspace({
     <div className="flex flex-1 min-h-0 overflow-hidden">
       {history.length > 0 && (
         <aside className="studio-scroll flex w-[84px] shrink-0 flex-col gap-2 overflow-y-auto border-r border-white/[0.07] bg-[#10100f] p-2">
-          <div className="pt-1 text-center text-[9.5px] font-semibold uppercase tracking-[0.14em] text-[#6b675f] whitespace-nowrap">
+          <div className="pt-1 text-center text-[9.5px] font-semibold uppercase tracking-[0.14em] text-[#969084] whitespace-nowrap">
             Takes
           </div>
           {history.map((item) => {
@@ -90,7 +91,7 @@ export default function PortraitWorkspace({
                 }`}
               >
                 <img src={item.preview_uri} alt="Take" className="h-16 w-full object-cover" />
-                <div className="bg-[#171715] px-1.5 py-0.5 font-mono-num text-[9.5px] text-[#a49f94] truncate">
+                <div className="bg-[#171715] px-1.5 py-0.5 font-mono-num text-[9.5px] text-[#cbc5b8] truncate">
                   {item.identity_cos ? `${(item.identity_cos * 100).toFixed(0)}% ID` : `#${item.seed % 10000}`}
                 </div>
               </button>
@@ -130,7 +131,7 @@ export default function PortraitWorkspace({
             rightLabel={`Generated · ${result.dims}`}
             toolbarLeft={
               <div className="flex items-center gap-2">
-                <span className="font-mono-num text-[11px] text-[#a49f94] whitespace-nowrap">
+                <span className="font-mono-num text-[11px] text-[#cbc5b8] whitespace-nowrap">
                   {result.warm_s}s · {result.dims}
                 </span>
                 {result.identity_cos != null && (
@@ -159,7 +160,7 @@ export default function PortraitWorkspace({
           <div className="flex flex-1 min-h-0 flex-col">
             <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-white/[0.07] bg-[#121211]/90 px-4">
               <div className="flex items-center gap-2">
-                <span className="font-mono-num text-[11px] text-[#a49f94] whitespace-nowrap">
+                <span className="font-mono-num text-[11px] text-[#cbc5b8] whitespace-nowrap">
                   Text-to-Portrait · {result.warm_s}s · {result.dims}
                 </span>
                 <button
@@ -206,66 +207,19 @@ export default function PortraitWorkspace({
             </div>
           </div>
         ) : (
-          <div className="darkroom-grid relative flex flex-1 flex-col items-center justify-center p-10">
-            <div className="pointer-events-none absolute inset-10">
-              <div className="absolute top-0 left-0 h-5 w-5 border-t border-l border-white/15" />
-              <div className="absolute top-0 right-0 h-5 w-5 border-t border-r border-white/15" />
-              <div className="absolute bottom-0 left-0 h-5 w-5 border-b border-l border-white/15" />
-              <div className="absolute bottom-0 right-0 h-5 w-5 border-b border-r border-white/15" />
-            </div>
-
-            <div className="relative z-10 flex max-w-[460px] flex-col items-center text-center">
-              <div className="mb-5 flex h-11 w-11 items-center justify-center rounded-xl border border-[#dfa958]/35 bg-[#171614] text-[#dfa958]">
-                <Camera className="h-5 w-5" />
-              </div>
-              <h1 className="font-editorial text-[42px] leading-[1.04] tracking-[-0.01em] text-[#f5f1e8]">
-                Portrait from reference, <span className="italic text-[#dfa958]">locally.</span>
-              </h1>
-              <p className="mt-3 text-[13px] leading-relaxed text-[#9e998e]">
-                Drop a reference photo to generate candid selfies with FLUX.2 klein 4B, or leave reference empty for text-only generation. Pre-loaded with your{" "}
-                <span className="whitespace-nowrap">selfie-gen-ultimate</span> prompt slots.
-              </p>
-              <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={onPickFile}
-                  className="flex items-center gap-2 rounded-lg bg-[#f5f1e8] px-4 py-2 text-[12.5px] font-semibold text-[#0d0d0c] hover:bg-white enabled:active:scale-[0.96] whitespace-nowrap cursor-pointer transition-[background-color,transform] duration-150"
-                >
-                  <Upload className="h-3.5 w-3.5" />
-                  <span>Open Reference</span>
-                </button>
-                {activePhoto && (
-                  <button
-                    type="button"
-                    onClick={onUseActivePhoto}
-                    className="flex items-center gap-1.5 rounded-lg border border-[#dfa958]/40 bg-[#dfa958]/10 px-3.5 py-2 text-[12.5px] font-medium text-[#f1d5a5] hover:bg-[#dfa958]/18 enabled:active:scale-[0.96] whitespace-nowrap cursor-pointer transition-[background-color,transform] duration-150"
-                  >
-                    <ImagePlus className="h-3.5 w-3.5 text-[#dfa958]" />
-                    <span>Use Active Photo</span>
-                  </button>
-                )}
-                {demoAvailable && (
-                  <button
-                    type="button"
-                    onClick={onLoadDemo}
-                    className="flex items-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#171715] px-3.5 py-2 text-[12.5px] font-medium text-[#e6e1d7] hover:border-[#dfa958]/50 hover:text-[#dfa958] enabled:active:scale-[0.96] whitespace-nowrap cursor-pointer transition-[border-color,color,transform] duration-150"
-                  >
-                    <Sparkles className="h-3.5 w-3.5 text-[#dfa958]" />
-                    <span>Try Demo Portrait</span>
-                  </button>
-                )}
-              </div>
-              <div className="mt-8 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 border-t border-white/[0.08] pt-4 text-[11px] text-[#7a756c]">
-                <span className="whitespace-nowrap">FLUX.2 klein 4B</span>
-                <span>·</span>
-                <span className="whitespace-nowrap">10 Saved Prompt Slots</span>
-                <span>·</span>
-                <span className="whitespace-nowrap">Wildcards Supported</span>
-                <span>·</span>
-                <span className="whitespace-nowrap">$0 Offline</span>
-              </div>
-            </div>
-          </div>
+          <StageHero
+            icon={<Camera className="h-5 w-5" />}
+            titleLead="Generate portraits,"
+            titleAccent="locally."
+            description="Turn one reference face into a new candid selfie in any scene, or generate from text alone with your saved prompt slots."
+            primaryLabel="Open Reference"
+            onPrimary={onPickFile}
+            activePhoto={activePhoto}
+            onUseActivePhoto={onUseActivePhoto}
+            demoAvailable={demoAvailable}
+            onLoadDemo={onLoadDemo}
+            specs={["FLUX.2 klein 4B", "10 Saved Slots", "Wildcards", "$0 Offline"]}
+          />
         )}
       </section>
 
@@ -275,7 +229,7 @@ export default function PortraitWorkspace({
           {/* Reference Photo Strip */}
           <div className="p-4">
             <div className="mb-2.5 flex items-center justify-between">
-              <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#7a756c]">
+              <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#a8a296]">
                 Reference Photo
               </span>
               <div className="flex items-center gap-2">
@@ -292,7 +246,7 @@ export default function PortraitWorkspace({
                       type="button"
                       onClick={onClearRef}
                       title="Clear reference for text-only generation"
-                      className="text-[#7a756c] hover:text-[#f5f1e8] cursor-pointer"
+                      className="text-[#a8a296] hover:text-[#f5f1e8] cursor-pointer"
                     >
                       <X className="h-3.5 w-3.5" />
                     </button>
@@ -318,7 +272,7 @@ export default function PortraitWorkspace({
                   className="h-10 w-10 shrink-0 rounded object-cover outline outline-1 -outline-offset-1 outline-white/10"
                 />
               ) : (
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded bg-[#0e0e0d] text-[#7a756c]">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded bg-[#0e0e0d] text-[#a8a296]">
                   <Camera className="h-4 w-4" />
                 </div>
               )}
@@ -326,7 +280,7 @@ export default function PortraitWorkspace({
                 <div className="truncate text-[12px] font-medium text-[#f5f1e8]">
                   {refInput ? refInput.name : "Drop or pick reference..."}
                 </div>
-                <div className="text-[10.5px] text-[#7a756c] whitespace-nowrap">
+                <div className="text-[10.5px] text-[#a8a296] whitespace-nowrap">
                   {refInput ? "Identity reference active" : "Optional · empty = text-only"}
                 </div>
               </div>
@@ -354,7 +308,7 @@ export default function PortraitWorkspace({
 
           {/* Output Ratio */}
           <div className="p-4">
-            <div className="mb-2.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#7a756c]">
+            <div className="mb-2.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#a8a296]">
               Output Frame Ratio
             </div>
             <div className="grid grid-cols-3 gap-1.5">
@@ -368,12 +322,12 @@ export default function PortraitWorkspace({
                     className={`flex flex-col items-center justify-center gap-1.5 rounded-lg border py-2 cursor-pointer transition-[background-color,border-color,color] duration-150 ${
                       active
                         ? "border-[#dfa958]/60 bg-[#dfa958]/12 text-[#f5f1e8]"
-                        : "border-white/[0.07] bg-[#171715] text-[#8e897f] hover:text-[#e6e1d7]"
+                        : "border-white/[0.07] bg-[#171715] text-[#bdb7aa] hover:text-[#e6e1d7]"
                     }`}
                   >
                     <span
                       className={`block rounded-[2px] border ${
-                        active ? "border-[#dfa958]" : "border-[#6b675f]"
+                        active ? "border-[#dfa958]" : "border-[#969084]"
                       }`}
                       style={{ width: `${ar.w}px`, height: `${ar.h}px` }}
                     />
@@ -426,7 +380,7 @@ export default function PortraitWorkspace({
                 style={{ "--pct": `${((Math.min(maxSteps, steps) - 2) / Math.max(1, maxSteps - 2)) * 100}%` }}
                 className="studio-slider"
               />
-              <div className="mt-1 text-[10.5px] text-[#6b675f]">
+              <div className="mt-1 text-[10.5px] text-[#969084]">
                 {curModelSpec?.steps === 24
                   ? "24 steps recommended for undistilled Base"
                   : curModelSpec?.steps === 8
@@ -436,7 +390,7 @@ export default function PortraitWorkspace({
             </div>
 
             <div>
-              <label className="mb-1.5 block text-[10px] font-semibold uppercase tracking-[0.14em] text-[#7a756c]">
+              <label className="mb-1.5 block text-[10px] font-semibold uppercase tracking-[0.14em] text-[#a8a296]">
                 Seed (Empty = Random)
               </label>
               <div className="flex items-center gap-1.5">
@@ -446,13 +400,13 @@ export default function PortraitWorkspace({
                   value={seedText}
                   onChange={(e) => onChangeSeedText(e.target.value.replace(/[^0-9]/g, ""))}
                   placeholder="Random each run"
-                  className="min-w-0 flex-1 rounded-lg border border-white/[0.09] bg-[#171715] px-2.5 py-1.5 font-mono-num text-[12px] text-[#f5f1e8] placeholder:text-[#6b675f] focus:border-[#dfa958]/60 focus:outline-none"
+                  className="min-w-0 flex-1 rounded-lg border border-white/[0.09] bg-[#171715] px-2.5 py-1.5 font-mono-num text-[12px] text-[#f5f1e8] placeholder:text-[#969084] focus:border-[#dfa958]/60 focus:outline-none"
                 />
                 <button
                   type="button"
                   onClick={() => onChangeSeedText("")}
                   title="Switch back to random seed"
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.09] bg-[#171715] text-[#a49f94] hover:border-[#dfa958]/50 hover:text-[#dfa958] cursor-pointer"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.09] bg-[#171715] text-[#cbc5b8] hover:border-[#dfa958]/50 hover:text-[#dfa958] cursor-pointer"
                 >
                   <Dices className="h-3.5 w-3.5" />
                 </button>
@@ -465,7 +419,7 @@ export default function PortraitWorkspace({
         <div className="shrink-0 border-t border-white/[0.08] bg-[#10100f] p-4">
           {running && (
             <div className="mb-2.5">
-              <div className="mb-1 flex items-center justify-between text-[10.5px] text-[#a49f94]">
+              <div className="mb-1 flex items-center justify-between text-[10.5px] text-[#cbc5b8]">
                 <span className="truncate">{progress.detail || "Generating portrait..."}</span>
                 <span className="ml-2 font-mono-num text-[#dfa958]">{progress.pct}%</span>
               </div>

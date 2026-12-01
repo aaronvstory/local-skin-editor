@@ -34,6 +34,7 @@ import PhotoStrip from "./components/PhotoStrip.jsx";
 import PortraitWorkspace from "./components/PortraitWorkspace.jsx";
 import ResearchControls from "./components/ResearchControls.jsx";
 import ResizableInspector from "./components/ResizableInspector.jsx";
+import StageHero from "./components/StageHero.jsx";
 import { buildTaggedFilename, dirnameFromPath, shortEngineTag, shortFolderLabel } from "./utils/saveHelpers.js";
 
 function fmtEta(sec) {
@@ -223,7 +224,7 @@ export default function App() {
   const desktop = typeof window !== "undefined" ? window.localSkinDesktop : null;
   const [appUpdate, setAppUpdate] = useState(() => ({
     state: "idle",
-    currentVersion: desktop?.version || "1.4.0",
+    currentVersion: desktop?.version || "1.4.1",
     build: desktop?.build || 0,
     sha: desktop?.sha || "",
     installKind: desktop?.installKind || (desktop ? "desktop" : "browser"),
@@ -1235,10 +1236,10 @@ export default function App() {
           <button
             type="button"
             onClick={() => setTab("models")}
-            title={`Version v${appUpdate.currentVersion || health?.version || "1.4.0"}${appUpdate.build ? ` (build ${appUpdate.build}${appUpdate.sha ? ` · ${appUpdate.sha}` : ""})` : ""}`}
-            className="hidden sm:inline-flex items-center rounded border border-white/[0.08] bg-[#171715] px-1.5 py-0.5 font-mono-num text-[10px] text-[#8e897f] hover:border-[#dfa958]/40 hover:text-[#e6e1d7] whitespace-nowrap cursor-pointer"
+            title={`Version v${appUpdate.currentVersion || health?.version || "1.4.1"}${appUpdate.build ? ` (build ${appUpdate.build}${appUpdate.sha ? ` · ${appUpdate.sha}` : ""})` : ""}`}
+            className="hidden sm:inline-flex items-center rounded border border-white/[0.08] bg-[#171715] px-1.5 py-0.5 font-mono-num text-[10px] text-[#bdb7aa] hover:border-[#dfa958]/40 hover:text-[#e6e1d7] whitespace-nowrap cursor-pointer"
           >
-            v{appUpdate.currentVersion || health?.version || "1.4.0"}
+            v{appUpdate.currentVersion || health?.version || "1.4.1"}
             {appUpdate.build ? ` · b${appUpdate.build}` : ""}
           </button>
           {appUpdate.state === "available" && appUpdate.availableVersion && (
@@ -1261,25 +1262,29 @@ export default function App() {
         </div>
 
         {/* Center Recessed 5-Mode Workspace Switcher */}
-        <nav className="flex items-center rounded-lg border border-white/[0.07] bg-[#0a0a09] p-0.5">
+        <nav className="flex items-center rounded-lg border border-white/[0.1] bg-[#0a0a09] p-0.5">
           {[
-            ["portrait", "Portrait", Camera],
-            ["edit", "AI Edit", Wand2],
-            ["expand", "Expand", Expand],
-            ["skin", "Retouch", Sparkles],
-            ["models", "Models", HardDrive],
-          ].map(([k, lbl, Icon]) => (
+            ["portrait", "Generate", Camera, "Generate new selfies from a reference face or text"],
+            ["edit", "AI Edit", Wand2, "Edit an existing photo by prompt: outfit, glasses, lighting, background"],
+            ["expand", "Expand", Expand, "Outpaint image borders to 3:4, 9:16, or 16:9 with center pixels locked"],
+            ["skin", "Skin", Sparkles, "Pixel-locked natural skin pores with 19-class face mask and live texture"],
+            ["models", "Models", HardDrive, "Local GPU hardware, model weights, and app updates"],
+          ].map(([k, lbl, Icon, tip]) => (
             <button
               key={k}
               onClick={() => setTab(k)}
-              className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12px] font-medium whitespace-nowrap cursor-pointer transition-[background-color,color] duration-150 ${
+              title={tip}
+              className={`relative flex items-center gap-1.5 rounded-md px-3 py-1 text-[12px] font-medium whitespace-nowrap cursor-pointer transition-[background-color,color] duration-150 ${
                 tab === k
-                  ? "bg-[#22211e] text-[#f5f1e8] shadow-[inset_0_1px_0_rgba(255,250,240,0.08)]"
-                  : "text-[#8e897f] hover:text-[#e6e1d7]"
+                  ? "bg-[#252420] text-[#f5f1e8] shadow-[inset_0_1px_0_rgba(255,250,240,0.12)]"
+                  : "text-[#bdb7aa] hover:text-[#f5f1e8]"
               }`}
             >
-              <Icon className={`h-3.5 w-3.5 ${tab === k ? "text-[#dfa958]" : "text-[#7a756c]"}`} />
+              <Icon className={`h-3.5 w-3.5 ${tab === k ? "text-[#e6b462]" : "text-[#a8a296]"}`} />
               <span>{lbl}</span>
+              {tab === k && (
+                <span className="pointer-events-none absolute inset-x-3 -bottom-[2px] h-[2px] rounded-full bg-[#e6b462]" />
+              )}
             </button>
           ))}
         </nav>
@@ -1294,7 +1299,7 @@ export default function App() {
             <span
               className={`h-1.5 w-1.5 rounded-full ${
                 !connected
-                  ? "bg-[#6b675f]"
+                  ? "bg-[#969084]"
                   : health?.loaded_engine
                     ? "bg-[#dfa958]"
                     : "bg-[#5ec28d]"
@@ -1302,7 +1307,7 @@ export default function App() {
             />
             <span className="font-medium text-[#e6e1d7]">{connected ? gpuShort : "Offline"}</span>
             {connected && (
-              <span className="hidden xl:inline font-mono-num text-[#8e897f]">
+              <span className="hidden xl:inline font-mono-num text-[#bdb7aa]">
                 {gpu.vram_used_mib || 0}/{gpu.vram_total_mib || 0} MiB
               </span>
             )}
@@ -1347,7 +1352,7 @@ export default function App() {
           <div className="relative">
             <button
               onClick={() => setShortcutsOpen((v) => !v)}
-              className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.08] bg-[#171715] text-[#8e897f] hover:border-white/[0.16] hover:text-[#f5f1e8] cursor-pointer transition-[border-color,color] duration-150"
+              className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.08] bg-[#171715] text-[#bdb7aa] hover:border-white/[0.16] hover:text-[#f5f1e8] cursor-pointer transition-[border-color,color] duration-150"
               title="Keyboard shortcuts"
               aria-label="Keyboard shortcuts"
             >
@@ -1635,7 +1640,7 @@ export default function App() {
           {/* Left Filmstrip Rail (appears cleanly once you have runs) */}
           {skinHistory.length > 0 && (
             <aside className="studio-scroll flex w-[84px] shrink-0 flex-col gap-2 overflow-y-auto border-r border-white/[0.07] bg-[#10100f] p-2">
-              <div className="pt-1 text-center text-[9.5px] font-semibold uppercase tracking-[0.14em] text-[#6b675f] whitespace-nowrap">
+              <div className="pt-1 text-center text-[9.5px] font-semibold uppercase tracking-[0.14em] text-[#969084] whitespace-nowrap">
                 Takes
               </div>
               {skinHistory.map((item) => {
@@ -1649,7 +1654,7 @@ export default function App() {
                     }`}
                   >
                     <img src={item.face_uri} alt="Take" className="h-16 w-full object-cover" />
-                    <div className="bg-[#171715] px-1.5 py-0.5 font-mono-num text-[9.5px] text-[#a49f94] truncate">
+                    <div className="bg-[#171715] px-1.5 py-0.5 font-mono-num text-[9.5px] text-[#cbc5b8] truncate">
                       {item.mode === "heavy" ? "H" : "S"} · {item.realism}
                     </div>
                   </button>
@@ -1704,7 +1709,7 @@ export default function App() {
                         className={`rounded-md px-2.5 py-1 text-[11px] font-medium whitespace-nowrap cursor-pointer disabled:opacity-35 transition-[background-color,color] duration-150 ${
                           skinZoom === k && skinResult
                             ? "bg-[#242320] text-[#dfa958]"
-                            : "text-[#8e897f] hover:text-[#f5f1e8]"
+                            : "text-[#bdb7aa] hover:text-[#f5f1e8]"
                         }`}
                       >
                         {lbl}
@@ -1715,7 +1720,7 @@ export default function App() {
                 toolbarRight={
                   <div className="flex items-center gap-2">
                     {skinResult && (
-                      <span className="hidden 2xl:inline font-mono-num text-[11px] text-[#8e897f] whitespace-nowrap">
+                      <span className="hidden 2xl:inline font-mono-num text-[11px] text-[#bdb7aa] whitespace-nowrap">
                         {skinResult.warm_s}s · {skinResult.identity_cos ? `${(skinResult.identity_cos * 100).toFixed(1)}% ID` : ""} · {skinResult.native_dims}
                       </span>
                     )}
@@ -1733,64 +1738,19 @@ export default function App() {
                 }
               />
             ) : (
-              /* Editorial Darkroom Empty State */
-              <div className="darkroom-grid relative flex flex-1 flex-col items-center justify-center p-10">
-                {/* Optical Corner Viewfinder Reticles */}
-                <div className="pointer-events-none absolute inset-10">
-                  <div className="absolute top-0 left-0 h-5 w-5 border-t border-l border-white/15" />
-                  <div className="absolute top-0 right-0 h-5 w-5 border-t border-r border-white/15" />
-                  <div className="absolute bottom-0 left-0 h-5 w-5 border-b border-l border-white/15" />
-                  <div className="absolute bottom-0 right-0 h-5 w-5 border-b border-r border-white/15" />
-                </div>
-
-                <div className="relative z-10 flex max-w-[440px] flex-col items-center text-center">
-                  <div className="mb-5">
-                    <BrandMark size={44} />
-                  </div>
-                  <h1 className="font-editorial text-[42px] leading-[1.04] tracking-[-0.01em] text-[#f5f1e8]">
-                    Natural skin, <span className="italic text-[#dfa958]">pixel-true.</span>
-                  </h1>
-                  <p className="mt-3 text-[13px] leading-relaxed text-[#9e998e]">
-                    Drop a portrait onto the darkroom stage or paste from clipboard. Eyes, lips, hair, and full native resolution stay locked.
-                  </p>
-                  <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
-                    <button
-                      onClick={() => pickImageForTab("skin")}
-                      className="flex items-center gap-2 rounded-lg bg-[#f5f1e8] px-4 py-2 text-[12.5px] font-semibold text-[#0d0d0c] hover:bg-white enabled:active:scale-[0.96] whitespace-nowrap cursor-pointer transition-[background-color,transform] duration-150"
-                    >
-                      <Upload className="h-3.5 w-3.5" />
-                      <span>Open Portrait</span>
-                    </button>
-                    {activePhoto && (
-                      <button
-                        onClick={() => setInputForTab("skin", activePhoto)}
-                        className="flex items-center gap-1.5 rounded-lg border border-[#dfa958]/40 bg-[#dfa958]/10 px-3.5 py-2 text-[12.5px] font-medium text-[#f1d5a5] hover:bg-[#dfa958]/18 enabled:active:scale-[0.96] whitespace-nowrap cursor-pointer transition-[background-color,transform] duration-150"
-                      >
-                        <ImagePlus className="h-3.5 w-3.5 text-[#dfa958]" />
-                        <span>Use Active Photo</span>
-                      </button>
-                    )}
-                    {health?.demo_available && (
-                      <button
-                        onClick={() => loadDemoPortrait("skin")}
-                        className="flex items-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#171715] px-3.5 py-2 text-[12.5px] font-medium text-[#e6e1d7] hover:border-[#dfa958]/50 hover:text-[#dfa958] enabled:active:scale-[0.96] whitespace-nowrap cursor-pointer transition-[border-color,color,transform] duration-150"
-                      >
-                        <Sparkles className="h-3.5 w-3.5 text-[#dfa958]" />
-                        <span>Try Demo Portrait</span>
-                      </button>
-                    )}
-                  </div>
-                  <div className="mt-8 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 border-t border-white/[0.08] pt-4 text-[11px] text-[#7a756c]">
-                    <span className="whitespace-nowrap">FLUX.2 klein 4B</span>
-                    <span>·</span>
-                    <span className="whitespace-nowrap">19-Class Mask</span>
-                    <span>·</span>
-                    <span className="whitespace-nowrap">0 MiB Idle VRAM</span>
-                    <span>·</span>
-                    <span className="whitespace-nowrap">$0 Offline</span>
-                  </div>
-                </div>
-              </div>
+              <StageHero
+                icon={<BrandMark size={26} />}
+                titleLead="Natural skin,"
+                titleAccent="pixel-true."
+                description="Add real pores and matte skin texture with 19-class face locks, 200% loupes, and instant zero-GPU texture blending."
+                primaryLabel="Open Portrait"
+                onPrimary={() => pickImageForTab("skin")}
+                activePhoto={activePhoto}
+                onUseActivePhoto={() => setInputForTab("skin", activePhoto)}
+                demoAvailable={Boolean(health?.demo_available)}
+                onLoadDemo={() => loadDemoPortrait("skin")}
+                specs={["FLUX.2 klein 4B", "19-Class Mask", "Live 0-GPU Texture", "$0 Offline"]}
+              />
             )}
           </section>
 
@@ -1800,7 +1760,7 @@ export default function App() {
               {/* Source Portrait Strip */}
               <div className="p-4">
                 <div className="mb-2.5 flex items-center justify-between">
-                  <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#7a756c]">
+                  <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#a8a296]">
                     Source Portrait
                   </span>
                   {skinInput && (
@@ -1823,7 +1783,7 @@ export default function App() {
                       className="h-10 w-10 shrink-0 rounded object-cover outline outline-1 -outline-offset-1 outline-white/10"
                     />
                   ) : (
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded bg-[#0e0e0d] text-[#7a756c]">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded bg-[#0e0e0d] text-[#a8a296]">
                       <ImagePlus className="h-4 w-4" />
                     </div>
                   )}
@@ -1831,7 +1791,7 @@ export default function App() {
                     <div className="truncate text-[12px] font-medium text-[#f5f1e8]">
                       {skinInput ? skinInput.name : "Choose portrait..."}
                     </div>
-                    <div className="text-[10.5px] text-[#7a756c] whitespace-nowrap">
+                    <div className="text-[10.5px] text-[#a8a296] whitespace-nowrap">
                       100% local · never uploaded
                     </div>
                   </div>
@@ -1841,12 +1801,12 @@ export default function App() {
               {/* Engine Selection & Inline Specs */}
               <div className="p-4">
                 <div className="mb-2 flex items-center justify-between">
-                  <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#7a756c]">
+                  <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#a8a296]">
                     Model Engine
                   </span>
                   <button
                     onClick={() => setTab("models")}
-                    className="text-[11px] font-medium text-[#a49f94] hover:text-[#dfa958] whitespace-nowrap cursor-pointer"
+                    className="text-[11px] font-medium text-[#cbc5b8] hover:text-[#dfa958] whitespace-nowrap cursor-pointer"
                   >
                     Specs &amp; Catalog
                   </button>
@@ -1865,19 +1825,19 @@ export default function App() {
                 {selectedModelSpec && (
                   <div className="mt-2.5 grid grid-cols-3 divide-x divide-white/[0.07] rounded-lg border border-white/[0.06] bg-[#0e0e0d] py-1.5 text-center">
                     <div>
-                      <div className="text-[9.5px] uppercase tracking-[0.1em] text-[#6b675f]">VRAM</div>
+                      <div className="text-[9.5px] uppercase tracking-[0.1em] text-[#969084]">VRAM</div>
                       <div className="font-mono-num text-[11px] font-medium text-[#e6e1d7] whitespace-nowrap">
                         {selectedModelSpec.vram_gb_est} GB
                       </div>
                     </div>
                     <div>
-                      <div className="text-[9.5px] uppercase tracking-[0.1em] text-[#6b675f]">4090</div>
+                      <div className="text-[9.5px] uppercase tracking-[0.1em] text-[#969084]">4090</div>
                       <div className="font-mono-num text-[11px] font-medium text-[#dfa958] whitespace-nowrap">
                         {selectedModelSpec.eta_4090_s || "~9s"}
                       </div>
                     </div>
                     <div>
-                      <div className="text-[9.5px] uppercase tracking-[0.1em] text-[#6b675f]">ID Match</div>
+                      <div className="text-[9.5px] uppercase tracking-[0.1em] text-[#969084]">ID Match</div>
                       <div className="font-mono-num text-[11px] font-medium text-[#5ec28d] whitespace-nowrap">
                         {selectedModelSpec.identity_cos_est ? `${selectedModelSpec.identity_cos_est}%` : "High"}
                       </div>
@@ -1915,7 +1875,7 @@ export default function App() {
               <div className="flex flex-col gap-4 p-4">
                 <div>
                   <div className="mb-2 flex items-center justify-between">
-                    <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#7a756c]">
+                    <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#a8a296]">
                       Skin Intensity
                     </span>
                   </div>
@@ -1930,7 +1890,7 @@ export default function App() {
                         className={`rounded-md py-1.5 text-[11.5px] font-medium whitespace-nowrap cursor-pointer transition-[background-color,color] duration-150 ${
                           skinMode === k
                             ? "bg-[#242320] text-[#f5f1e8]"
-                            : "text-[#8e897f] hover:text-[#e6e1d7]"
+                            : "text-[#bdb7aa] hover:text-[#e6e1d7]"
                         }`}
                       >
                         {lbl}
@@ -1978,7 +1938,7 @@ export default function App() {
                     style={{ "--pct": `${texturePct}%` }}
                     className="studio-slider"
                   />
-                  <div className="mt-1 text-[10.5px] text-[#6b675f]">
+                  <div className="mt-1 text-[10.5px] text-[#969084]">
                     Re-blends pore micro-detail live without rerunning GPU
                   </div>
                 </div>
@@ -1987,11 +1947,11 @@ export default function App() {
               {/* Protected Regions (Smart Collapsible Semantic Mask) */}
               <div className="p-4">
                 <div className="flex items-center justify-between">
-                  <span className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#7a756c]">
+                  <span className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#a8a296]">
                     <Shield className="h-3 w-3 text-[#dfa958]" />
                     <span>Protected Regions</span>
                   </span>
-                  <span className="font-mono-num text-[10.5px] text-[#a49f94] whitespace-nowrap">
+                  <span className="font-mono-num text-[10.5px] text-[#cbc5b8] whitespace-nowrap">
                     {locked.size}/19 locked
                   </span>
                 </div>
@@ -2013,7 +1973,7 @@ export default function App() {
 
                 <button
                   onClick={() => setMaskDrawerOpen((v) => !v)}
-                  className="mt-2 flex w-full items-center justify-between rounded-md border border-white/[0.06] bg-[#0e0e0d] px-2.5 py-1.5 text-[11px] font-medium text-[#a49f94] hover:text-[#f5f1e8] cursor-pointer"
+                  className="mt-2 flex w-full items-center justify-between rounded-md border border-white/[0.06] bg-[#0e0e0d] px-2.5 py-1.5 text-[11px] font-medium text-[#cbc5b8] hover:text-[#f5f1e8] cursor-pointer"
                 >
                   <span className="flex items-center gap-1.5 whitespace-nowrap">
                     <Sliders className="h-3 w-3" />
@@ -2026,7 +1986,7 @@ export default function App() {
                   <div className="mt-3 flex flex-col gap-3">
                     {REGION_GROUPS.map((grp) => (
                       <div key={grp.label}>
-                        <div className="mb-1.5 text-[9.5px] font-semibold uppercase tracking-[0.12em] text-[#6b675f]">
+                        <div className="mb-1.5 text-[9.5px] font-semibold uppercase tracking-[0.12em] text-[#969084]">
                           {grp.label}
                         </div>
                         <div className="flex flex-wrap gap-1">
@@ -2043,7 +2003,7 @@ export default function App() {
                                 className={`rounded-md border px-2 py-0.5 text-[10.5px] font-medium whitespace-nowrap cursor-pointer transition-[background-color,border-color,color] duration-150 ${
                                   on
                                     ? "border-[#dfa958]/45 bg-[#dfa958]/14 text-[#f3d49e]"
-                                    : "border-white/[0.07] bg-[#171715] text-[#7a756c] hover:text-[#d8d3c8]"
+                                    : "border-white/[0.07] bg-[#171715] text-[#a8a296] hover:text-[#d8d3c8]"
                                 }`}
                               >
                                 {c.label}
@@ -2062,7 +2022,7 @@ export default function App() {
             <div className="shrink-0 border-t border-white/[0.08] bg-[#10100f] p-4">
               {skinRunning && (
                 <div className="mb-2.5">
-                  <div className="mb-1 flex items-center justify-between text-[10.5px] text-[#a49f94]">
+                  <div className="mb-1 flex items-center justify-between text-[10.5px] text-[#cbc5b8]">
                     <span className="truncate">{progress.detail || "Running local GPU..."}</span>
                     <span className="ml-2 font-mono-num text-[#dfa958]">{progress.pct}%</span>
                   </div>
@@ -2108,7 +2068,7 @@ export default function App() {
         <div className="flex flex-1 min-h-0 overflow-hidden">
           {expHistory.length > 0 && (
             <aside className="studio-scroll flex w-[84px] shrink-0 flex-col gap-2 overflow-y-auto border-r border-white/[0.07] bg-[#10100f] p-2">
-              <div className="pt-1 text-center text-[9.5px] font-semibold uppercase tracking-[0.14em] text-[#6b675f] whitespace-nowrap">
+              <div className="pt-1 text-center text-[9.5px] font-semibold uppercase tracking-[0.14em] text-[#969084] whitespace-nowrap">
                 Expands
               </div>
               {expHistory.map((item) => {
@@ -2122,7 +2082,7 @@ export default function App() {
                     }`}
                   >
                     <img src={item.preview_uri} alt="Expand" className="h-16 w-full object-cover" />
-                    <div className="bg-[#171715] px-1.5 py-0.5 font-mono-num text-[9.5px] text-[#a49f94] truncate">
+                    <div className="bg-[#171715] px-1.5 py-0.5 font-mono-num text-[9.5px] text-[#cbc5b8] truncate">
                       {item.out_dims}
                     </div>
                   </button>
@@ -2157,7 +2117,7 @@ export default function App() {
                 leftLabel={`Original · ${expResult.orig_dims}`}
                 rightLabel={`Expanded · ${expResult.out_dims}`}
                 toolbarLeft={
-                  <span className="font-mono-num text-[11px] text-[#a49f94] whitespace-nowrap">
+                  <span className="font-mono-num text-[11px] text-[#cbc5b8] whitespace-nowrap">
                     {expResult.orig_dims} &#8594; {expResult.out_dims} · {expResult.warm_s}s · $0
                   </span>
                 }
@@ -2190,53 +2150,19 @@ export default function App() {
                 </div>
               </div>
             ) : (
-              <div className="darkroom-grid relative flex flex-1 flex-col items-center justify-center p-10">
-                <div className="pointer-events-none absolute inset-10">
-                  <div className="absolute top-0 left-0 h-5 w-5 border-t border-l border-white/15" />
-                  <div className="absolute top-0 right-0 h-5 w-5 border-t border-r border-white/15" />
-                  <div className="absolute bottom-0 left-0 h-5 w-5 border-b border-l border-white/15" />
-                  <div className="absolute bottom-0 right-0 h-5 w-5 border-b border-r border-white/15" />
-                </div>
-
-                <div className="relative z-10 flex max-w-[440px] flex-col items-center text-center">
-                  <div className="mb-5 flex h-11 w-11 items-center justify-center rounded-xl border border-[#dfa958]/35 bg-[#171614] text-[#dfa958]">
-                    <Expand className="h-5 w-5" />
-                  </div>
-                  <h1 className="font-editorial text-[42px] leading-[1.04] tracking-[-0.01em] text-[#f5f1e8]">
-                    Expand the frame, <span className="italic text-[#dfa958]">locally.</span>
-                  </h1>
-                  <p className="mt-3 text-[13px] leading-relaxed text-[#9e998e]">
-                    Reuses FLUX.2 klein 4B plus a 72.5 MB Apache 2.0 Outpaint LoRA. Original center pixels stay untouched with Lab seam matching.
-                  </p>
-                  <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
-                    <button
-                      onClick={() => pickImageForTab("expand")}
-                      className="flex items-center gap-2 rounded-lg bg-[#f5f1e8] px-4 py-2 text-[12.5px] font-semibold text-[#0d0d0c] hover:bg-white enabled:active:scale-[0.96] whitespace-nowrap cursor-pointer transition-[background-color,transform] duration-150"
-                    >
-                      <Upload className="h-3.5 w-3.5" />
-                      <span>Open Image</span>
-                    </button>
-                    {activePhoto && (
-                      <button
-                        onClick={() => setInputForTab("expand", activePhoto)}
-                        className="flex items-center gap-1.5 rounded-lg border border-[#dfa958]/40 bg-[#dfa958]/10 px-3.5 py-2 text-[12.5px] font-medium text-[#f1d5a5] hover:bg-[#dfa958]/18 enabled:active:scale-[0.96] whitespace-nowrap cursor-pointer transition-[background-color,transform] duration-150"
-                      >
-                        <ImagePlus className="h-3.5 w-3.5 text-[#dfa958]" />
-                        <span>Use Active Photo</span>
-                      </button>
-                    )}
-                    {health?.demo_available && (
-                      <button
-                        onClick={() => loadDemoPortrait("expand")}
-                        className="flex items-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#171715] px-3.5 py-2 text-[12.5px] font-medium text-[#e6e1d7] hover:border-[#dfa958]/50 hover:text-[#dfa958] enabled:active:scale-[0.96] whitespace-nowrap cursor-pointer transition-[border-color,color,transform] duration-150"
-                      >
-                        <Expand className="h-3.5 w-3.5 text-[#dfa958]" />
-                        <span>Try Demo Portrait</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
+              <StageHero
+                icon={<Expand className="h-5 w-5" />}
+                titleLead="Expand the frame,"
+                titleAccent="locally."
+                description="Outpaint image borders to 3:4, 9:16, or 16:9 with FLUX.2 klein while keeping original center pixels untouched."
+                primaryLabel="Open Image"
+                onPrimary={() => pickImageForTab("expand")}
+                activePhoto={activePhoto}
+                onUseActivePhoto={() => setInputForTab("expand", activePhoto)}
+                demoAvailable={Boolean(health?.demo_available)}
+                onLoadDemo={() => loadDemoPortrait("expand")}
+                specs={["FLUX.2 klein 4B", "72.5 MB Outpaint LoRA", "Lab Seam Match", "$0 Offline"]}
+              />
             )}
           </section>
 
@@ -2245,7 +2171,7 @@ export default function App() {
             <div className="studio-scroll flex-1 overflow-y-auto divide-y divide-white/[0.07]">
               <div className="p-4">
                 <div className="mb-2.5 flex items-center justify-between">
-                  <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#7a756c]">
+                  <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#a8a296]">
                     Source Image
                   </span>
                   {expInput && (
@@ -2268,7 +2194,7 @@ export default function App() {
                       className="h-10 w-10 shrink-0 rounded object-cover outline outline-1 -outline-offset-1 outline-white/10"
                     />
                   ) : (
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded bg-[#0e0e0d] text-[#7a756c]">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded bg-[#0e0e0d] text-[#a8a296]">
                       <Expand className="h-4 w-4" />
                     </div>
                   )}
@@ -2276,7 +2202,7 @@ export default function App() {
                     <div className="truncate text-[12px] font-medium text-[#f5f1e8]">
                       {expInput ? expInput.name : "Choose image..."}
                     </div>
-                    <div className="text-[10.5px] text-[#7a756c] whitespace-nowrap">
+                    <div className="text-[10.5px] text-[#a8a296] whitespace-nowrap">
                       FLUX.2 klein + 72.5 MB LoRA
                     </div>
                   </div>
@@ -2284,7 +2210,7 @@ export default function App() {
               </div>
 
               <div className="p-4">
-                <div className="mb-2.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#7a756c]">
+                <div className="mb-2.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#a8a296]">
                   Target Frame Ratio
                 </div>
                 <div className="grid grid-cols-3 gap-1.5">
@@ -2297,12 +2223,12 @@ export default function App() {
                         className={`flex flex-col items-center justify-center gap-1.5 rounded-lg border py-2.5 cursor-pointer transition-[background-color,border-color,color] duration-150 ${
                           active
                             ? "border-[#dfa958]/60 bg-[#dfa958]/12 text-[#f5f1e8]"
-                            : "border-white/[0.07] bg-[#171715] text-[#8e897f] hover:text-[#e6e1d7]"
+                            : "border-white/[0.07] bg-[#171715] text-[#bdb7aa] hover:text-[#e6e1d7]"
                         }`}
                       >
                         <span
                           className={`block rounded-[2px] border ${
-                            active ? "border-[#dfa958]" : "border-[#6b675f]"
+                            active ? "border-[#dfa958]" : "border-[#969084]"
                           }`}
                           style={{ width: `${ar.w}px`, height: `${ar.h}px` }}
                         />
@@ -2332,7 +2258,7 @@ export default function App() {
                 </div>
 
                 <div>
-                  <label className="mb-1.5 block text-[10px] font-semibold uppercase tracking-[0.14em] text-[#7a756c]">
+                  <label className="mb-1.5 block text-[10px] font-semibold uppercase tracking-[0.14em] text-[#a8a296]">
                     Scene Guidance (Optional)
                   </label>
                   <input
@@ -2340,11 +2266,11 @@ export default function App() {
                     value={expPrompt}
                     onChange={(e) => setExpPrompt(e.target.value)}
                     placeholder="Auto natural continuation"
-                    className="w-full rounded-lg border border-white/[0.09] bg-[#171715] px-2.5 py-2 text-[12px] text-[#f5f1e8] placeholder:text-[#6b675f] focus:border-[#dfa958]/60 focus:outline-none"
+                    className="w-full rounded-lg border border-white/[0.09] bg-[#171715] px-2.5 py-2 text-[12px] text-[#f5f1e8] placeholder:text-[#969084] focus:border-[#dfa958]/60 focus:outline-none"
                   />
                 </div>
 
-                <div className="rounded-lg border border-white/[0.06] bg-[#0e0e0d] p-3 text-[11px] leading-relaxed text-[#8e897f]">
+                <div className="rounded-lg border border-white/[0.06] bg-[#0e0e0d] p-3 text-[11px] leading-relaxed text-[#bdb7aa]">
                   Original pixels stay byte-locked in the center. Only the expanded margins run through local diffusion (~7s on RTX 4090).
                 </div>
               </div>
@@ -2353,7 +2279,7 @@ export default function App() {
             <div className="shrink-0 border-t border-white/[0.08] bg-[#10100f] p-4">
               {expRunning && (
                 <div className="mb-2.5">
-                  <div className="mb-1 flex items-center justify-between text-[10.5px] text-[#a49f94]">
+                  <div className="mb-1 flex items-center justify-between text-[10.5px] text-[#cbc5b8]">
                     <span className="truncate">{progress.detail || "Generating expanded margins..."}</span>
                     <span className="ml-2 font-mono-num text-[#dfa958]">{progress.pct}%</span>
                   </div>
@@ -2430,7 +2356,7 @@ export default function App() {
               {/* Desktop Build & Auto-Updater Strip */}
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#121211] px-4 py-3">
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px]">
-                  <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#7a756c] whitespace-nowrap">
+                  <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#a8a296] whitespace-nowrap">
                     App Build
                   </span>
                   <span className="font-mono-num font-semibold text-[#f5f1e8] whitespace-nowrap">
@@ -2438,11 +2364,11 @@ export default function App() {
                     {appUpdate.build ? ` (build ${appUpdate.build})` : ""}
                   </span>
                   {appUpdate.sha && (
-                    <span className="font-mono-num text-[11px] text-[#7a756c] whitespace-nowrap">
+                    <span className="font-mono-num text-[11px] text-[#a8a296] whitespace-nowrap">
                       {appUpdate.sha}
                     </span>
                   )}
-                  <span className="rounded border border-white/[0.08] bg-[#171715] px-1.5 py-0.5 font-mono-num text-[10px] uppercase text-[#a49f94] whitespace-nowrap">
+                  <span className="rounded border border-white/[0.08] bg-[#171715] px-1.5 py-0.5 font-mono-num text-[10px] uppercase text-[#cbc5b8] whitespace-nowrap">
                     {appUpdate.installKind || "desktop"}
                   </span>
                   {appUpdate.state === "up_to_date" && (
@@ -2491,7 +2417,7 @@ export default function App() {
               {/* Seamless 4-Column Hardware Telemetry Strip */}
               <div className="grid grid-cols-1 divide-y divide-white/[0.07] rounded-xl border border-white/[0.08] bg-[#121211] sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-4 lg:divide-x">
                 <div className="flex flex-col justify-between p-4">
-                  <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-[0.13em] text-[#7a756c]">
+                  <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-[0.13em] text-[#a8a296]">
                     <span>GPU Backend</span>
                     <span className="font-mono-num text-[#5ec28d]">{(gpu.backend || "cpu").toUpperCase()}</span>
                   </div>
@@ -2499,7 +2425,7 @@ export default function App() {
                     {gpuShort}
                   </div>
                   <div className="mt-2.5">
-                    <div className="flex items-center justify-between text-[11px] text-[#8e897f]">
+                    <div className="flex items-center justify-between text-[11px] text-[#bdb7aa]">
                       <span>VRAM</span>
                       <span className="font-mono-num text-[#d8d3c8]">
                         {gpu.vram_used_mib || 0} / {gpu.vram_total_mib || 0} MiB
@@ -2512,15 +2438,15 @@ export default function App() {
                 </div>
 
                 <div className="flex flex-col justify-between p-4">
-                  <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-[0.13em] text-[#7a756c]">
+                  <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-[0.13em] text-[#a8a296]">
                     <span>Active Engine</span>
-                    <span className="font-mono-num text-[#8e897f]">Auto {health?.idle_unload_s || 300}s</span>
+                    <span className="font-mono-num text-[#bdb7aa]">Auto {health?.idle_unload_s || 300}s</span>
                   </div>
                   <div className="mt-2 truncate text-[13.5px] font-semibold text-[#f5f1e8]">
                     {health?.loaded_engine || "Idle · 0 MiB loaded"}
                   </div>
                   <div className="mt-2.5 flex items-center justify-between">
-                    <span className="text-[11px] text-[#8e897f] whitespace-nowrap">
+                    <span className="text-[11px] text-[#bdb7aa] whitespace-nowrap">
                       {health?.idle_remaining_s != null ? `Unloads in ${health.idle_remaining_s}s` : "On-demand only"}
                     </span>
                     <button
@@ -2534,14 +2460,14 @@ export default function App() {
                 </div>
 
                 <div className="flex flex-col justify-between p-4">
-                  <div className="text-[10px] font-semibold uppercase tracking-[0.13em] text-[#7a756c]">
+                  <div className="text-[10px] font-semibold uppercase tracking-[0.13em] text-[#a8a296]">
                     Weight Storage
                   </div>
                   <div className="mt-2 font-mono-num text-[13.5px] font-semibold text-[#f5f1e8] whitespace-nowrap">
                     {totalCachedGb.toFixed(2)} GB · {storage.disk_free_gb ?? "?"} GB free
                   </div>
                   <div
-                    className="mt-2.5 truncate font-mono-num text-[10.5px] text-[#6b675f]"
+                    className="mt-2.5 truncate font-mono-num text-[10.5px] text-[#969084]"
                     title={storage.cache_dir || ""}
                   >
                     {storage.cache_dir || "Local Hugging Face cache"}
@@ -2549,17 +2475,17 @@ export default function App() {
                 </div>
 
                 <div className="flex flex-col justify-between p-4">
-                  <div className="text-[10px] font-semibold uppercase tracking-[0.13em] text-[#7a756c]">
+                  <div className="text-[10px] font-semibold uppercase tracking-[0.13em] text-[#a8a296]">
                     Face Segmentation
                   </div>
                   <div className="mt-2 text-[13.5px] font-semibold text-[#f5f1e8] whitespace-nowrap">
                     BiSeNet 19-Class ONNX
                   </div>
                   <div className="mt-2.5 flex items-center justify-between text-[11px]">
-                    <span className={storage.bisenet_installed ? "font-medium text-[#5ec28d]" : "text-[#8e897f]"}>
+                    <span className={storage.bisenet_installed ? "font-medium text-[#5ec28d]" : "text-[#bdb7aa]"}>
                       {storage.bisenet_installed ? "Verified · 53 MB" : "Auto-fetches on first run"}
                     </span>
-                    <span className="font-mono-num text-[10px] text-[#6b675f]">SHA-256</span>
+                    <span className="font-mono-num text-[10px] text-[#969084]">SHA-256</span>
                   </div>
                 </div>
               </div>
@@ -2584,20 +2510,20 @@ export default function App() {
                       <div className="text-[12px] font-semibold text-[#f5f1e8]">
                         Register Hugging Face Diffusers Model
                       </div>
-                      <div className="mt-0.5 text-[11.5px] text-[#8e897f]">
+                      <div className="mt-0.5 text-[11.5px] text-[#bdb7aa]">
                         Saves to custom_models.json and integrates with the Retouch selector and resumable downloader.
                       </div>
                     </div>
                     <button
                       type="button"
                       onClick={() => setAddOpen(false)}
-                      className="text-[11.5px] font-medium text-[#8e897f] hover:text-[#f5f1e8] cursor-pointer"
+                      className="text-[11.5px] font-medium text-[#bdb7aa] hover:text-[#f5f1e8] cursor-pointer"
                     >
                       Close
                     </button>
                   </div>
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
-                    <label className="flex flex-col gap-1 text-[11px] text-[#9e998e] lg:col-span-2">
+                    <label className="flex flex-col gap-1 text-[11px] text-[#c7c1b4] lg:col-span-2">
                       <span>Repository ID</span>
                       <input
                         required
@@ -2607,7 +2533,7 @@ export default function App() {
                         className="rounded-lg border border-white/[0.1] bg-[#0c0c0b] px-2.5 py-1.5 font-mono-num text-[12px] text-[#f5f1e8] focus:border-[#dfa958]/60 focus:outline-none"
                       />
                     </label>
-                    <label className="flex flex-col gap-1 text-[11px] text-[#9e998e]">
+                    <label className="flex flex-col gap-1 text-[11px] text-[#c7c1b4]">
                       <span>Display Name</span>
                       <input
                         value={newLabel}
@@ -2616,7 +2542,7 @@ export default function App() {
                         className="rounded-lg border border-white/[0.1] bg-[#0c0c0b] px-2.5 py-1.5 text-[12px] text-[#f5f1e8] focus:border-[#dfa958]/60 focus:outline-none"
                       />
                     </label>
-                    <label className="flex flex-col gap-1 text-[11px] text-[#9e998e]">
+                    <label className="flex flex-col gap-1 text-[11px] text-[#c7c1b4]">
                       <span>Architecture</span>
                       <select
                         value={newArch}
@@ -2628,7 +2554,7 @@ export default function App() {
                       </select>
                     </label>
                     <div className="grid grid-cols-2 gap-2">
-                      <label className="flex flex-col gap-1 text-[11px] text-[#9e998e]">
+                      <label className="flex flex-col gap-1 text-[11px] text-[#c7c1b4]">
                         <span>Est. GB</span>
                         <input
                           type="number"
@@ -2640,7 +2566,7 @@ export default function App() {
                           className="rounded-lg border border-white/[0.1] bg-[#0c0c0b] px-2 py-1.5 font-mono-num text-[12px] text-[#f5f1e8]"
                         />
                       </label>
-                      <label className="flex flex-col gap-1 text-[11px] text-[#9e998e]">
+                      <label className="flex flex-col gap-1 text-[11px] text-[#c7c1b4]">
                         <span>License</span>
                         <input
                           value={newLicense}
@@ -2691,7 +2617,7 @@ export default function App() {
                                 </span>
                               )}
                             </div>
-                            <div className="mt-0.5 truncate font-mono-num text-[11px] text-[#6b675f]" title={m.repo_id}>
+                            <div className="mt-0.5 truncate font-mono-num text-[11px] text-[#969084]" title={m.repo_id}>
                               {m.repo_id}
                             </div>
                           </div>
@@ -2704,7 +2630,7 @@ export default function App() {
                                   ? "border-[#5ec28d]/30 bg-[#5ec28d]/10 text-[#5ec28d]"
                                   : partialCached
                                     ? "border-[#dfa958]/30 bg-[#dfa958]/10 text-[#dfa958]"
-                                    : "border-white/[0.08] bg-[#181816] text-[#8e897f]"
+                                    : "border-white/[0.08] bg-[#181816] text-[#bdb7aa]"
                             }`}
                           >
                             {m.installed && <Check className="h-3 w-3" />}
@@ -2718,7 +2644,7 @@ export default function App() {
                           </span>
                         </div>
 
-                        <p className="text-[12.5px] leading-relaxed text-[#9e998e]">{m.description}</p>
+                        <p className="text-[12.5px] leading-relaxed text-[#c7c1b4]">{m.description}</p>
 
                         {/* 6-Cell Benchmark Matrix */}
                         <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-white/[0.07] bg-white/[0.07] sm:grid-cols-3">
@@ -2735,7 +2661,7 @@ export default function App() {
                             ["License", m.license, "text-[#c8c3b8]"],
                           ].map(([lbl, val, tone]) => (
                             <div key={lbl} className="bg-[#0e0e0d] px-3 py-2">
-                              <div className="text-[9.5px] font-semibold uppercase tracking-[0.11em] text-[#6b675f] whitespace-nowrap">
+                              <div className="text-[9.5px] font-semibold uppercase tracking-[0.11em] text-[#969084] whitespace-nowrap">
                                 {lbl}
                               </div>
                               <div className={`mt-0.5 truncate font-mono-num text-[11.5px] font-medium ${tone}`} title={val}>
@@ -2762,7 +2688,7 @@ export default function App() {
                                 style={{ width: `${Math.min(100, download.pct || 0)}%` }}
                               />
                             </div>
-                            <div className="mt-1.5 flex items-center justify-between gap-2 text-[10.5px] text-[#9e998e]">
+                            <div className="mt-1.5 flex items-center justify-between gap-2 text-[10.5px] text-[#c7c1b4]">
                               <span className="truncate font-mono-num" title={download.current_file || ""}>
                                 File {download.done_files || 0}/{download.total_files || "?"}: {download.current_file || "Starting..."}
                               </span>
@@ -2780,7 +2706,7 @@ export default function App() {
 
                       {/* Card Footer Actions */}
                       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.07] pt-3.5 text-[11.5px]">
-                        <span className="text-[#7a756c] whitespace-nowrap">
+                        <span className="text-[#a8a296] whitespace-nowrap">
                           Mac 16 GB: <span className="text-[#c8c3b8]">{m.mac_16gb_fit}</span>
                         </span>
                         <div className="flex items-center gap-2">
@@ -2826,7 +2752,7 @@ export default function App() {
                                 </button>
                                 <button
                                   onClick={() => setConfirmDeleteKey(null)}
-                                  className="rounded-lg border border-white/[0.1] bg-[#181816] px-2.5 py-1.5 text-[11px] text-[#a49f94] whitespace-nowrap cursor-pointer"
+                                  className="rounded-lg border border-white/[0.1] bg-[#181816] px-2.5 py-1.5 text-[11px] text-[#cbc5b8] whitespace-nowrap cursor-pointer"
                                 >
                                   Cancel
                                 </button>
@@ -2836,7 +2762,7 @@ export default function App() {
                                 onClick={() => setConfirmDeleteKey(m.key)}
                                 disabled={isDownloading}
                                 title="Remove cached weights to reclaim disk space"
-                                className="flex items-center gap-1 rounded-lg border border-white/[0.08] bg-[#161614] px-2.5 py-1.5 text-[11px] text-[#8e897f] hover:border-red-500/40 hover:text-red-300 disabled:opacity-35 whitespace-nowrap cursor-pointer"
+                                className="flex items-center gap-1 rounded-lg border border-white/[0.08] bg-[#161614] px-2.5 py-1.5 text-[11px] text-[#bdb7aa] hover:border-red-500/40 hover:text-red-300 disabled:opacity-35 whitespace-nowrap cursor-pointer"
                               >
                                 <Trash2 className="h-3 w-3" />
                                 <span>Remove</span>

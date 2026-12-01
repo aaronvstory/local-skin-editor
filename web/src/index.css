@@ -4,20 +4,25 @@
   --bg-void: #0a0a09;
   --bg-chrome: #121211;
   --bg-elevated: #191917;
-  --bg-hover: #22211f;
-  --hairline: rgba(255, 250, 240, 0.08);
-  --hairline-strong: rgba(255, 250, 240, 0.16);
+  --bg-hover: #242320;
+  --hairline: rgba(255, 250, 240, 0.10);
+  --hairline-strong: rgba(255, 250, 240, 0.20);
   --ink-primary: #f5f1e8;
-  --ink-secondary: #a49f94;
-  --ink-muted: #6b675f;
-  --accent-amber: #dfa958;
+  --ink-secondary: #c7c1b4;
+  --ink-muted: #969084;
+  --accent-amber: #e6b462;
   --accent-ivory: #f5f1e8;
-  --status-ok: #5ec28d;
+  --status-ok: #6cd19b;
 }
 
 @layer base {
   * {
     box-sizing: border-box;
+  }
+
+  :focus-visible {
+    outline: 2px solid #e6b462;
+    outline-offset: 2px;
   }
 
   html,

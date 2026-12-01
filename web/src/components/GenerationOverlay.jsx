@@ -107,7 +107,7 @@ export default function GenerationOverlay({
                 {elapsedSec.toFixed(1)}s
               </span>
             </div>
-            <div className="mt-1 truncate text-[11.5px] text-[#a49f94]">
+            <div className="mt-1 truncate text-[11.5px] text-[#cbc5b8]">
               {progress?.detail || "Warming local GPU pipeline..."}
             </div>
             <div className="mt-2 flex flex-wrap items-center gap-1.5">

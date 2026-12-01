@@ -2,17 +2,17 @@ import React from "react";
 import { ArrowRight, Camera, Expand, Sparkles, Wand2 } from "lucide-react";
 
 const DESTS = [
-  { id: "portrait", label: "Portrait Ref", Icon: Camera },
+  { id: "portrait", label: "Generate Ref", Icon: Camera },
   { id: "edit", label: "AI Edit", Icon: Wand2 },
   { id: "expand", label: "Expand", Icon: Expand },
-  { id: "skin", label: "Retouch", Icon: Sparkles },
+  { id: "skin", label: "Skin", Icon: Sparkles },
 ];
 
 export default function HandoffBar({ currentTab, onSend }) {
   const items = DESTS.filter((d) => d.id !== currentTab);
   return (
     <div className="flex items-center gap-1">
-      <span className="mr-0.5 hidden 2xl:inline text-[10px] font-semibold uppercase tracking-[0.12em] text-[#7a756c] whitespace-nowrap">
+      <span className="mr-0.5 hidden 2xl:inline text-[10px] font-semibold uppercase tracking-[0.12em] text-[#a8a296] whitespace-nowrap">
         Send to
       </span>
       {items.map(({ id, label, Icon }) => (

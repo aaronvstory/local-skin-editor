@@ -42,14 +42,14 @@ export default function ResearchControls({
       {showModelSelector && models.length > 0 && (
         <div>
           <div className="mb-1.5 flex items-center justify-between">
-            <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#7a756c]">
+            <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#a8a296]">
               Model Engine
             </span>
             {onOpenCatalog && (
               <button
                 type="button"
                 onClick={onOpenCatalog}
-                className="text-[11px] font-medium text-[#a49f94] hover:text-[#dfa958] whitespace-nowrap cursor-pointer"
+                className="text-[11px] font-medium text-[#cbc5b8] hover:text-[#dfa958] whitespace-nowrap cursor-pointer"
               >
                 Catalog
               </button>
@@ -73,13 +73,13 @@ export default function ResearchControls({
       {(supportsSigma || supportsId) && (
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between">
-            <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#7a756c]">
+            <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#a8a296]">
               Precision Controls
             </span>
             <button
               type="button"
               onClick={() => setTuningOpen((v) => !v)}
-              className="flex items-center gap-1 text-[10.5px] font-medium text-[#8e897f] hover:text-[#dfa958] whitespace-nowrap cursor-pointer"
+              className="flex items-center gap-1 text-[10.5px] font-medium text-[#bdb7aa] hover:text-[#dfa958] whitespace-nowrap cursor-pointer"
             >
               <SlidersHorizontal className="h-3 w-3" />
               <span>Tune</span>
@@ -96,7 +96,7 @@ export default function ResearchControls({
                 className={`flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-[11px] font-medium whitespace-nowrap cursor-pointer transition-[background-color,border-color,color] duration-150 ${
                   sigmaLieEnabled
                     ? "border-[#dfa958]/50 bg-[#dfa958]/14 text-[#f5d8a6]"
-                    : "border-white/[0.08] bg-[#171715] text-[#8e897f] hover:text-[#e6e1d7]"
+                    : "border-white/[0.08] bg-[#171715] text-[#bdb7aa] hover:text-[#e6e1d7]"
                 }`}
               >
                 <span>Sigma-Lie</span>
@@ -111,7 +111,7 @@ export default function ResearchControls({
                 className={`flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-[11px] font-medium whitespace-nowrap cursor-pointer transition-[background-color,border-color,color] duration-150 ${
                   idGuidanceEnabled
                     ? "border-[#5ec28d]/45 bg-[#5ec28d]/12 text-[#9be0b8]"
-                    : "border-white/[0.08] bg-[#171715] text-[#8e897f] hover:text-[#e6e1d7]"
+                    : "border-white/[0.08] bg-[#171715] text-[#bdb7aa] hover:text-[#e6e1d7]"
                 }`}
               >
                 <span>ID Lock</span>
@@ -125,7 +125,7 @@ export default function ResearchControls({
               {supportsSigma && sigmaLieEnabled && (
                 <div>
                   <div className="mb-0.5 flex items-center justify-between text-[11px]">
-                    <span className="text-[#a49f94]">Sigma-Lie Boost</span>
+                    <span className="text-[#cbc5b8]">Sigma-Lie Boost</span>
                     <span className="font-mono-num text-[#dfa958]">{sigmaLieFactor.toFixed(2)}</span>
                   </div>
                   <input
@@ -144,7 +144,7 @@ export default function ResearchControls({
                 <>
                   <div>
                     <div className="mb-0.5 flex items-center justify-between text-[11px]">
-                      <span className="text-[#a49f94]">ID Pull Strength</span>
+                      <span className="text-[#cbc5b8]">ID Pull Strength</span>
                       <span className="font-mono-num text-[#9be0b8]">{idGuidanceStrength.toFixed(2)}</span>
                     </div>
                     <input
@@ -160,7 +160,7 @@ export default function ResearchControls({
                   </div>
                   <div>
                     <div className="mb-0.5 flex items-center justify-between text-[11px]">
-                      <span className="text-[#a49f94]">Release Step %</span>
+                      <span className="text-[#cbc5b8]">Release Step %</span>
                       <span className="font-mono-num text-[#9be0b8]">{Math.round(idGuidanceEnd * 100)}%</span>
                     </div>
                     <input
@@ -185,7 +185,7 @@ export default function ResearchControls({
       {supportsLora && (
         <div>
           <div className="mb-1.5 flex items-center justify-between">
-            <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#7a756c]">
+            <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#a8a296]">
               LoRA Adapter
             </span>
             {onImportLora && (
@@ -217,7 +217,7 @@ export default function ResearchControls({
           {loraId && loraId !== "none" && (
             <div className="mt-2">
               <div className="mb-0.5 flex items-center justify-between text-[11px]">
-                <span className="text-[#a49f94]">LoRA Weight</span>
+                <span className="text-[#cbc5b8]">LoRA Weight</span>
                 <span className="font-mono-num text-[#f5f1e8]">{loraScale.toFixed(2)}</span>
               </div>
               <input

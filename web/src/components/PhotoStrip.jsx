@@ -61,7 +61,7 @@ export default function PhotoStrip({
           <button
             type="button"
             onClick={onToggleCollapse}
-            className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-[#a49f94] hover:text-[#f5f1e8] whitespace-nowrap cursor-pointer"
+            className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-[#cbc5b8] hover:text-[#f5f1e8] whitespace-nowrap cursor-pointer"
           >
             {collapsed ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
             <span>Studio Strip</span>
@@ -114,7 +114,7 @@ export default function PhotoStrip({
             className={`flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
               autoSave
                 ? "border-[#5ec28d]/45 bg-[#5ec28d]/12 text-[#9be0b8]"
-                : "border-white/[0.08] bg-[#171715] text-[#8e897f] hover:text-[#e6e1d7]"
+                : "border-white/[0.08] bg-[#171715] text-[#bdb7aa] hover:text-[#e6e1d7]"
             }`}
           >
             <Save className="h-3 w-3" />
@@ -126,7 +126,7 @@ export default function PhotoStrip({
               type="button"
               onClick={onClearAll}
               title="Clear studio strip"
-              className="rounded-md border border-white/[0.07] bg-[#171715] px-1.5 py-0.5 text-[10.5px] text-[#7a756c] hover:text-red-300 cursor-pointer"
+              className="rounded-md border border-white/[0.07] bg-[#171715] px-1.5 py-0.5 text-[10.5px] text-[#a8a296] hover:text-red-300 cursor-pointer"
             >
               <Trash2 className="h-3 w-3" />
             </button>
@@ -138,7 +138,7 @@ export default function PhotoStrip({
       {!collapsed && (
         <div className="studio-scroll flex h-[106px] items-center gap-2.5 overflow-x-auto border-t border-white/[0.06] px-3 py-2">
           {items.length === 0 ? (
-            <div className="flex w-full items-center justify-center gap-2 text-[11.5px] text-[#6b675f]">
+            <div className="flex w-full items-center justify-center gap-2 text-[11.5px] text-[#969084]">
               <span>Drop photos here or click Add Photos. Every generated output lands here for instant loading, saving, or 2-up comparison.</span>
             </div>
           ) : (
@@ -209,7 +209,7 @@ export default function PhotoStrip({
                       type="button"
                       onClick={() => onRemoveItem(item.id)}
                       title="Remove from strip"
-                      className="flex h-5 w-5 items-center justify-center rounded bg-black/75 text-[#a49f94] hover:bg-red-500/80 hover:text-white cursor-pointer"
+                      className="flex h-5 w-5 items-center justify-center rounded bg-black/75 text-[#cbc5b8] hover:bg-red-500/80 hover:text-white cursor-pointer"
                     >
                       <X className="h-2.5 w-2.5" />
                     </button>

@@ -22,7 +22,7 @@ export default function GalleryCompareModal({
           <span className="truncate text-[12.5px] font-medium text-[#f5f1e8]">
             {itemA.label || itemA.name}
           </span>
-          <span className="text-[11px] text-[#6b675f]">vs</span>
+          <span className="text-[11px] text-[#969084]">vs</span>
           <span className="truncate text-[12.5px] font-medium text-[#f1d5a5]">
             {itemB.label || itemB.name}
           </span>
@@ -57,7 +57,7 @@ export default function GalleryCompareModal({
           <button
             type="button"
             onClick={onClose}
-            className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.1] bg-[#171715] text-[#a49f94] hover:text-white cursor-pointer"
+            className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.1] bg-[#171715] text-[#cbc5b8] hover:text-white cursor-pointer"
             title="Close comparison (Esc)"
           >
             <X className="h-4 w-4" />
@@ -72,7 +72,7 @@ export default function GalleryCompareModal({
           leftLabel={`A · ${itemA.label || itemA.name}`}
           rightLabel={`B · ${itemB.label || itemB.name}`}
           toolbarLeft={
-            <span className="text-[11px] text-[#8e897f] whitespace-nowrap">
+            <span className="text-[11px] text-[#bdb7aa] whitespace-nowrap">
               Drag split line · Hold Space to peek A · Press D for 4x pixel diff
             </span>
           }

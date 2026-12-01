@@ -253,7 +253,7 @@ export default function CompareCanvas({
                   className={`rounded-md px-2.5 py-1 text-[11px] font-medium whitespace-nowrap cursor-pointer transition-[background-color,color] duration-150 ${
                     mode === k
                       ? "bg-[#242320] text-[#f5f1e8]"
-                      : "text-[#8e897f] hover:text-[#f5f1e8]"
+                      : "text-[#bdb7aa] hover:text-[#f5f1e8]"
                   }`}
                 >
                   {lbl}
@@ -262,7 +262,7 @@ export default function CompareCanvas({
             </div>
 
             {mode === "diff" && (
-              <div className="flex items-center gap-2.5 rounded-lg border border-white/[0.08] bg-[#161614] px-2.5 py-1 text-[11px] text-[#a49f94]">
+              <div className="flex items-center gap-2.5 rounded-lg border border-white/[0.08] bg-[#161614] px-2.5 py-1 text-[11px] text-[#cbc5b8]">
                 <SlidersHorizontal className="h-3 w-3 text-[#dfa958]" />
                 <span className="font-mono-num text-[#f5f1e8] whitespace-nowrap">{gain.toFixed(1)}x</span>
                 <input
@@ -291,7 +291,7 @@ export default function CompareCanvas({
             )}
 
             {mode === "overlay" && (
-              <div className="flex items-center gap-2 rounded-lg border border-white/[0.08] bg-[#161614] px-2.5 py-1 text-[11px] text-[#a49f94]">
+              <div className="flex items-center gap-2 rounded-lg border border-white/[0.08] bg-[#161614] px-2.5 py-1 text-[11px] text-[#cbc5b8]">
                 <span className="whitespace-nowrap">Blend</span>
                 <span className="font-mono-num text-[#f5f1e8] whitespace-nowrap">{opacity}%</span>
                 <input
@@ -313,7 +313,7 @@ export default function CompareCanvas({
               className="flex items-center gap-1.5 rounded-lg border border-white/[0.09] bg-[#171715] px-2.5 py-1 text-[11px] font-medium text-[#d8d3c8] hover:bg-[#21201d] enabled:active:scale-[0.96] whitespace-nowrap cursor-pointer transition-[background-color,transform] duration-150"
               title="Hold Spacebar to peek original"
             >
-              <Eye className="h-3.5 w-3.5 text-[#a49f94]" />
+              <Eye className="h-3.5 w-3.5 text-[#cbc5b8]" />
               <span>Peek</span>
             </button>
 
