@@ -8,10 +8,17 @@ const RESET_VIEW = { z: 1, x: 0, y: 0 };
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
-// Keep the zoomed image covering its pane: pan never reveals more than the image edge.
-const clampView = (z, x, y, w, h) => {
-  const mx = ((z - 1) * w) / 2;
-  const my = ((z - 1) * h) / 2;
+// Pan limit: the image is object-contain, so a portrait in a wide pane is narrower than the pane.
+// Clamp against the drawn image box, so panning never slides the photo past its own edge.
+// `img` = natural size; an axis where the zoomed image still fits the pane stays centred.
+// x / y are fractions of the pane size, so a pane resize keeps the same framing.
+const clampView = (z, x, y, w, h, img) => {
+  if (z <= 1.001) return RESET_VIEW; // snap: no "100%" label over a hidden 1.0005x zoom
+  const aspect = img?.w && img?.h ? img.w / img.h : w / h;
+  const cw = Math.min(w, h * aspect);
+  const ch = Math.min(h, w / aspect);
+  const mx = Math.max(0, (z * cw - w) / 2) / w;
+  const my = Math.max(0, (z * ch - h) / 2) / h;
   return { z, x: clamp(x, -mx, mx), y: clamp(y, -my, my) };
 };
 
@@ -49,10 +56,18 @@ export default function CompareCanvas({
   const rightImgRef = useRef(null);
   const canvasRef = useRef(null);
   const dragRef = useRef(null); // { kind: "split" } | { kind: "pan", sx, sy, ox, oy, w, h }
+  const movedRef = useRef(false); // a drag moved: the next dblclick is two drags, not a fit request
+  const naturalSize = () => {
+    const el = leftImgRef.current;
+    return el?.naturalWidth ? { w: el.naturalWidth, h: el.naturalHeight } : null;
+  };
 
   // No result yet (or the same image on both sides): show one plain image, no before/after curtain.
-  const hasAfter = Boolean(rightSrc) && rightSrc !== leftSrc && !overlayHintSrc;
-  const view = hasAfter ? mode : "single";
+  // hasAfter: an edit exists (drives the compare buttons). The mask preview only swaps the view, so a
+  // hover over the mask chips does not flash the buttons disabled or reload the result image.
+  const hasAfter = Boolean(rightSrc) && rightSrc !== leftSrc;
+  const view = hasAfter && !overlayHintSrc ? mode : "single";
+  const zoomed = zv.z > 1.001;
 
   const renderDiff = () => {
     const l = leftImgRef.current;
@@ -114,16 +129,30 @@ export default function CompareCanvas({
   // A new image (or loupe crop) starts at fit.
   useEffect(() => setZv(RESET_VIEW), [leftSrc]);
 
+  // The pane changes shape (Split <-> 2-Up, window or inspector resize): keep the pan inside the new bounds.
+  useEffect(() => {
+    const pane = stageRef.current;
+    if (!pane) return undefined;
+    const reclamp = () => {
+      const rect = pane.getBoundingClientRect();
+      if (rect.width) setZv((v) => (v.z > 1 ? clampView(v.z, v.x, v.y, rect.width, rect.height, naturalSize()) : v));
+    };
+    reclamp();
+    const ro = new ResizeObserver(reclamp);
+    ro.observe(pane);
+    return () => ro.disconnect();
+  }, [view]);
+
   // Zoom by `factor`, keeping the point under (clientX, clientY) fixed. No point = pane centre.
   const zoomBy = (factor, pane = stageRef.current, clientX = null, clientY = null) => {
     if (!pane) return;
     const rect = pane.getBoundingClientRect();
-    const cx = clientX == null ? 0 : clientX - rect.left - rect.width / 2;
-    const cy = clientY == null ? 0 : clientY - rect.top - rect.height / 2;
+    const cx = clientX == null ? 0 : (clientX - rect.left) / rect.width - 0.5;
+    const cy = clientY == null ? 0 : (clientY - rect.top) / rect.height - 0.5;
     setZv((v) => {
       const z = clamp(v.z * factor, MIN_ZOOM, MAX_ZOOM);
       const k = z / v.z;
-      return clampView(z, cx - (cx - v.x) * k, cy - (cy - v.y) * k, rect.width, rect.height);
+      return clampView(z, cx - (cx - v.x) * k, cy - (cy - v.y) * k, rect.width, rect.height, naturalSize());
     });
   };
 
@@ -135,7 +164,8 @@ export default function CompareCanvas({
       const pane = e.target.closest?.("[data-zoom-pane]");
       if (!pane) return;
       e.preventDefault();
-      zoomBy(Math.exp(-e.deltaY * 0.0015), pane, e.clientX, e.clientY);
+      const px = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? pane.clientHeight : 1);
+      zoomBy(Math.exp(-px * (e.ctrlKey ? 0.01 : 0.0015)), pane, e.clientX, e.clientY);
     };
     vp.addEventListener("wheel", onWheel, { passive: false });
     return () => vp.removeEventListener("wheel", onWheel);
@@ -147,20 +177,21 @@ export default function CompareCanvas({
     setSplit(clamp(((clientX - rect.left) / rect.width) * 100, 0, 100));
   };
 
-  const onPaneMouseDown = (e) => {
+  const onPanePointerDown = (e) => {
     if (e.button !== 0) return;
+    movedRef.current = false;
     const rect = e.currentTarget.getBoundingClientRect();
     if (view === "split") {
       const lineX = rect.left + (rect.width * split) / 100;
-      if (zv.z === 1 || Math.abs(e.clientX - lineX) <= SPLIT_GRAB_PX) {
+      if (!zoomed || Math.abs(e.clientX - lineX) <= SPLIT_GRAB_PX) {
         dragRef.current = { kind: "split" };
         splitFromClientX(e.clientX);
         return;
       }
     }
-    if (zv.z > 1) {
+    if (zoomed) {
       e.preventDefault();
-      dragRef.current = { kind: "pan", sx: e.clientX, sy: e.clientY, ox: zv.x, oy: zv.y, w: rect.width, h: rect.height };
+      dragRef.current = { kind: "pan", sx: e.clientX, sy: e.clientY, ox: zv.x, oy: zv.y, w: rect.width, h: rect.height, img: naturalSize() };
       setPanning(true);
     }
   };
@@ -169,10 +200,11 @@ export default function CompareCanvas({
     const onMove = (e) => {
       const d = dragRef.current;
       if (!d) return;
+      movedRef.current = true;
       if (d.kind === "split") {
         splitFromClientX(e.clientX);
       } else {
-        setZv((v) => clampView(v.z, d.ox + e.clientX - d.sx, d.oy + e.clientY - d.sy, d.w, d.h));
+        setZv((v) => clampView(v.z, d.ox + (e.clientX - d.sx) / d.w, d.oy + (e.clientY - d.sy) / d.h, d.w, d.h, d.img));
       }
     };
     const onUp = () => {
@@ -181,6 +213,11 @@ export default function CompareCanvas({
     };
     const onKeyDown = (e) => {
       if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
+      // Ctrl/Cmd/Alt + key belongs to the app (page zoom etc.), not the canvas.
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      // Keys go only to the canvas the user can see: not one hidden under the Gallery compare modal.
+      const vp = viewportRef.current?.getBoundingClientRect();
+      if (!vp || !vp.width || !viewportRef.current.contains(document.elementFromPoint(vp.left + vp.width / 2, vp.top + vp.height / 2))) return;
       if (e.key === "+" || e.key === "=") {
         zoomBy(1.25);
       } else if (e.key === "-" || e.key === "_") {
@@ -203,13 +240,15 @@ export default function CompareCanvas({
     const onKeyUp = (e) => {
       if (e.code === "Space") setPeeking(false);
     };
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
     return () => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
     };
@@ -218,9 +257,8 @@ export default function CompareCanvas({
   const activeRight = rightSrc || leftSrc;
   const effSplit = peeking ? 100 : split;
   const gainPct = ((gain - 1) / 7) * 100;
-  const zoomed = zv.z > 1.001;
   const zStyle = {
-    transform: `translate(${zv.x}px, ${zv.y}px) scale(${zv.z})`,
+    transform: `translate(${zv.x * 100}%, ${zv.y * 100}%) scale(${zv.z})`, // % of the pane-sized element
     transformOrigin: "center",
   };
   const imgCls = "absolute inset-0 h-full w-full object-contain pointer-events-none";
@@ -235,8 +273,10 @@ export default function CompareCanvas({
         : "cursor-default";
   const paneProps = {
     "data-zoom-pane": true,
-    onMouseDown: onPaneMouseDown,
+    onPointerDown: onPanePointerDown,
+    style: { touchAction: "none" }, // finger drag moves the split / pans instead of scrolling the page
     onDoubleClick: () => {
+      if (movedRef.current) return;
       setZv(RESET_VIEW);
       if (view === "split") setSplit(50);
     },
@@ -276,7 +316,8 @@ export default function CompareCanvas({
               <div
                 className="absolute inset-0 overflow-hidden"
                 style={{
-                  display: view === "diff" && !peeking ? "none" : "block",
+                  // Diff + Peek: the canvas hides and the original shows. Single (mask preview): stay mounted, hidden.
+                  display: view === "diff" || view === "single" ? "none" : "block",
                   clipPath: view === "split" ? `inset(0 0 0 ${effSplit}%)` : "none",
                   opacity: view === "overlay" ? (peeking ? 0 : opacity / 100) : 1,
                 }}
@@ -319,7 +360,7 @@ export default function CompareCanvas({
             <div className={`${LABEL_CLS} left-3 border-white/10 text-[#e6e1d7]`}>
               {overlayHintSrc ? "Mask Preview" : leftLabel}
             </div>
-            {hasAfter && (
+            {view !== "single" && (
               <div className={`${LABEL_CLS} right-3 border-[#dfa958]/30 text-[#dfa958]`}>{rightLabel}</div>
             )}
           </div>
@@ -327,7 +368,7 @@ export default function CompareCanvas({
 
         {/* Mode-specific controls float over the stage, so the bottom HUD never changes width between modes */}
         {view === "diff" && (
-          <div className="absolute bottom-8 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2.5 rounded-lg border border-white/[0.1] bg-[#121211]/90 px-2.5 py-1 text-[11px] text-[#cbc5b8] backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.6)]">
+          <div data-testid="float-diff" className="absolute bottom-8 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2.5 rounded-lg border border-white/[0.1] bg-[#121211]/90 px-2.5 py-1 text-[11px] text-[#cbc5b8] backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.6)]">
             <SlidersHorizontal className="h-3 w-3 text-[#dfa958]" />
             <span className="font-mono-num text-[#f5f1e8] whitespace-nowrap">{gain.toFixed(1)}x</span>
             <input
@@ -354,7 +395,7 @@ export default function CompareCanvas({
         )}
 
         {view === "overlay" && (
-          <div className="absolute bottom-8 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-white/[0.1] bg-[#121211]/90 px-2.5 py-1 text-[11px] text-[#cbc5b8] backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.6)]">
+          <div data-testid="float-overlay" className="absolute bottom-8 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-white/[0.1] bg-[#121211]/90 px-2.5 py-1 text-[11px] text-[#cbc5b8] backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.6)]">
             <span className="whitespace-nowrap">Blend</span>
             <span className="w-[32px] font-mono-num text-[#f5f1e8] whitespace-nowrap">{opacity}%</span>
             <input
@@ -371,7 +412,7 @@ export default function CompareCanvas({
       </div>
 
       {/* Bottom HUD: same controls in every mode, so nothing shifts when the mode changes */}
-      <div className="shrink-0 border-t border-white/[0.07] bg-[#10100f]/95 px-4 py-2">
+      <div data-testid="compare-hud" className="shrink-0 border-t border-white/[0.07] bg-[#10100f]/95 px-4 py-2">
         <div className="mx-auto flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-1.5">{toolbarLeft}</div>
 
