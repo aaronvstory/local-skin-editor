@@ -1,7 +1,7 @@
 {
   "name": "local-skin-editor-desktop",
   "productName": "Local Skin Editor",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "author": "aaronvstory",
   "repository": {
     "type": "git",
@@ -55,6 +55,10 @@
         "from": "assets",
         "to": "assets",
         "filter": ["icon.ico", "icon.png"]
+      },
+      {
+        "from": "../requirements.txt",
+        "to": "requirements.txt"
       }
     ],
     "win": {

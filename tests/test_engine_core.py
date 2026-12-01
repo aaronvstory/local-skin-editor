@@ -75,6 +75,7 @@ def test_fastapi_health_models_and_pna_cors():
     assert r.status_code == 200
     body = r.json()
     assert body["status"] == "ok"
+    assert body["version"].startswith("1.3.")
     assert body["loaded_engine"] is None  # Zero preload on startup!
     assert len(body["classes"]) == 19
 

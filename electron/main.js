@@ -168,6 +168,23 @@ function candidateRoots() {
   return [...new Set(roots)];
 }
 
+function managedVenvDir() {
+  if (process.platform === "win32") {
+    return path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"), "LocalSkinEditor", "venv");
+  }
+  if (process.platform === "darwin") {
+    return path.join(os.homedir(), "Library", "Application Support", "LocalSkinEditor", "venv");
+  }
+  return path.join(os.homedir(), ".local", "share", "LocalSkinEditor", "venv");
+}
+
+function managedVenvPython() {
+  const v = managedVenvDir();
+  return process.platform === "win32"
+    ? path.join(v, "Scripts", "python.exe")
+    : path.join(v, "bin", "python");
+}
+
 function resolveEngineAndPython() {
   const pyRel =
     process.platform === "win32"
@@ -191,8 +208,180 @@ function resolveEngineAndPython() {
       }
     }
   }
+
+  // Packaged standalone fallback: managed venv + bundled resources/engine/server.py (for friends on clean PCs).
+  const mPy = managedVenvPython();
+  const bundledRoot = process.resourcesPath && fs.existsSync(path.join(process.resourcesPath, "engine", "server.py"))
+    ? process.resourcesPath
+    : ROOT;
+  const bundledServer = path.join(bundledRoot, "engine", "server.py");
+  if (fs.existsSync(mPy) && fs.existsSync(bundledServer)) {
+    return { root: bundledRoot, python: mPy, serverPy: bundledServer };
+  }
   return null;
 }
+
+function runCmdStream(cmd, args, opts, onLine) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(cmd, args, { windowsHide: true, ...opts });
+    const pump = (buf) => {
+      String(buf)
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .forEach((line) => onLine && onLine(line));
+    };
+    if (child.stdout) child.stdout.on("data", pump);
+    if (child.stderr) child.stderr.on("data", pump);
+    child.on("error", reject);
+    child.on("close", (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(`${cmd} exited with code ${code}`));
+    });
+  });
+}
+
+function findUvBinary() {
+  const cands =
+    process.platform === "win32"
+      ? [
+          "uv",
+          path.join(os.homedir(), ".local", "bin", "uv.exe"),
+          path.join(os.homedir(), ".cargo", "bin", "uv.exe"),
+          path.join(process.env.LOCALAPPDATA || "", "uv", "uv.exe"),
+        ]
+      : [
+          "uv",
+          path.join(os.homedir(), ".local", "bin", "uv"),
+          "/opt/homebrew/bin/uv",
+          "/usr/local/bin/uv",
+        ];
+  for (const c of cands) {
+    if (c === "uv") continue;
+    if (fs.existsSync(c)) return c;
+  }
+  return "uv";
+}
+
+async function ensureUv(emit) {
+  let uvBin = findUvBinary();
+  try {
+    await runCmdStream(uvBin, ["--version"], {}, () => {});
+    return uvBin;
+  } catch {
+    emit("Installing uv Python manager...", 8, "uv not found on PATH; bootstrapping standalone uv...");
+  }
+  if (process.platform === "win32") {
+    await runCmdStream(
+      "powershell.exe",
+      ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "irm https://astral.sh/uv/install.ps1 | iex"],
+      {},
+      (line) => emit(null, null, line)
+    );
+  } else {
+    await runCmdStream("/bin/sh", ["-c", "curl -LsSf https://astral.sh/uv/install.sh | sh"], {}, (line) =>
+      emit(null, null, line)
+    );
+  }
+  uvBin = findUvBinary();
+  await runCmdStream(uvBin, ["--version"], {}, (line) => emit(null, null, `uv ready: ${line}`));
+  return uvBin;
+}
+
+let setupBusy = false;
+ipcMain.handle("setup:install-runtime", async () => {
+  if (setupBusy) return { ok: false, error: "Install already running." };
+  setupBusy = true;
+  const emit = (stage, pct, line) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("setup:event", {
+        ...(stage ? { stage } : {}),
+        ...(typeof pct === "number" ? { pct } : {}),
+        ...(line ? { line } : {}),
+      });
+    }
+  };
+  try {
+    const uvBin = await ensureUv(emit);
+    const venvDir = managedVenvDir();
+    fs.mkdirSync(path.dirname(venvDir), { recursive: true });
+
+    emit("Creating Python 3.11 environment...", 20, `Creating venv at ${venvDir}`);
+    await runCmdStream(uvBin, ["venv", venvDir, "--python", "3.11"], {}, (line) => emit(null, null, line));
+
+    const py = managedVenvPython();
+    emit("Installing PyTorch GPU runtime...", 40, "Installing PyTorch + TorchVision...");
+    if (process.platform === "win32") {
+      await runCmdStream(
+        uvBin,
+        ["pip", "install", "--python", py, "--index-url", "https://download.pytorch.org/whl/cu124", "torch", "torchvision"],
+        {},
+        (line) => emit(null, null, line)
+      );
+    } else {
+      await runCmdStream(uvBin, ["pip", "install", "--python", py, "torch", "torchvision"], {}, (line) =>
+        emit(null, null, line)
+      );
+    }
+
+    emit("Installing Diffusers & studio engine...", 72, "Installing diffusers, transformers, FastAPI, OpenCV...");
+    await runCmdStream(
+      uvBin,
+      [
+        "pip",
+        "install",
+        "--python",
+        py,
+        "https://github.com/huggingface/diffusers/archive/refs/heads/main.zip",
+        "transformers>=4.50.0",
+        "accelerate>=1.0.0",
+        "peft>=0.14.0",
+        "safetensors>=0.4.5",
+        "huggingface_hub>=0.28.0",
+        "onnxruntime>=1.19.0",
+        "opencv-python>=4.10.0",
+        "pillow>=10.4.0",
+        "scipy>=1.13.0",
+        "fastapi>=0.115.0",
+        "uvicorn[standard]>=0.32.0",
+        "python-multipart>=0.0.12",
+      ],
+      {},
+      (line) => emit(null, null, line)
+    );
+
+    emit("Optional identity scorer (InsightFace)...", 90, "Attempting InsightFace install (optional)...");
+    try {
+      await runCmdStream(uvBin, ["pip", "install", "--python", py, "insightface>=0.7.3"], {}, (line) =>
+        emit(null, null, line)
+      );
+    } catch {
+      emit(null, null, "Skipped InsightFace (no C++ build tools) — studio works normally with built-in face parser.");
+    }
+
+    emit("Launching Local Skin Studio...", 98, "Runtime ready! Starting local GPU engine...");
+    const found = resolveEngineAndPython();
+    if (!found) throw new Error("Runtime installed, but bundled engine/server.py was not found.");
+    const port = await findFreePort();
+    const engineUrl = `http://${HOST}:${port}`;
+    process.env.LOCAL_SKIN_ENGINE_URL = engineUrl;
+    startSidecar(found, port);
+    const ok = await waitForHealth(port);
+    if (!ok) throw new Error("Local GPU engine did not respond after setup.");
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      await mainWindow.loadURL(engineUrl);
+      mainWindow.show();
+      mainWindow.focus();
+    }
+    return { ok: true };
+  } catch (e) {
+    const msg = e && e.message ? e.message : String(e);
+    emit("Setup failed", 0, msg);
+    return { ok: false, error: msg };
+  } finally {
+    setupBusy = false;
+  }
+});
 
 function findFreePort() {
   return new Promise((resolve, reject) => {
@@ -390,7 +579,19 @@ async function createWindow() {
   }
 }
 
-app.whenReady().then(createWindow);
+const gotSingleLock = app.requestSingleInstanceLock();
+if (!gotSingleLock) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+    }
+  });
+  app.whenReady().then(createWindow);
+}
 app.on("before-quit", stopSidecar);
 app.on("will-quit", stopSidecar);
 app.on("window-all-closed", () => {

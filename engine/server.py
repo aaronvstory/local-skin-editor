@@ -332,7 +332,7 @@ def health() -> Dict[str, Any]:
     demo_path = ROOT_DIR / "enhancor-samples" / "source.jpg"
     return {
         "status": "ok",
-        "version": "1.3.0",
+        "version": "1.3.1",
         "busy": RUNTIME.busy,
         "loaded_engine": RUNTIME.loaded_key,
         "idle_unload_s": RUNTIME.idle_unload_s,

@@ -17,4 +17,11 @@ contextBridge.exposeInMainWorld("localSkinDesktop", {
     ipcRenderer.on("updater:event", handler);
     return () => ipcRenderer.removeListener("updater:event", handler);
   },
+  installRuntime: () => ipcRenderer.invoke("setup:install-runtime"),
+  onSetupEvent: (cb) => {
+    if (typeof cb !== "function") return () => {};
+    const handler = (_ev, payload) => cb(payload);
+    ipcRenderer.on("setup:event", handler);
+    return () => ipcRenderer.removeListener("setup:event", handler);
+  },
 });
