@@ -25,6 +25,7 @@
   "build": {
     "appId": "com.aaronvstory.localskineditor",
     "productName": "Local Skin Editor",
+    "electronDist": "node_modules/electron/dist",
     "artifactName": "LocalSkinEditor-${version}-${os}-${arch}.${ext}",
     "publish": [],
     "directories": {
