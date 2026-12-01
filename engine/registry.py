@@ -697,7 +697,11 @@ class Flux2KleinBaseEngine(Flux2KleinEngine):
                 self.spec.repo_id, subfolder="transformer", dtype=dtype, low_cpu_mem_usage=True
             )
             self.pipe = Flux2KleinPipeline.from_pretrained(
-                "black-forest-labs/FLUX.2-klein-4B", transformer=tf, dtype=dtype, low_cpu_mem_usage=True
+                "black-forest-labs/FLUX.2-klein-4B",
+                transformer=tf,
+                dtype=dtype,
+                low_cpu_mem_usage=True,
+                is_distilled=False,
             )
         else:
             self.pipe = Flux2KleinPipeline.from_pretrained(
