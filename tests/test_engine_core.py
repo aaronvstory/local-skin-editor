@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
@@ -51,6 +52,56 @@ def test_expand_padding_and_seamless_paste_preserves_interior():
     assert comp.shape == (200, 210, 3)
     # Interior pixels stay exact original value 120.
     assert np.all(comp[40:160, 60:150] == 120)
+
+
+def test_seamless_paste_matches_tone_per_edge():
+    # The model brightened only the bottom of its output. One global shift (the old code,
+    # dominated by the long side edges) left a step there; the local tone field must not.
+    oh, ow, pad = 400, 300, 120
+    orig = np.full((oh, ow, 3), 100, dtype=np.uint8)
+    work_pil, (tw, th), (ww, wh) = build_green_canvas(orig, pad, pad, pad, pad, max_work_side=512)
+    gen = np.full((wh, ww, 3), 100, dtype=np.uint8)
+    gen[int(wh * 0.6) :] = 120
+    comp = seamless_paste_original(orig, Image.fromarray(gen), pad, pad, pad, pad).astype(np.float32)
+
+    y = pad + oh  # first generated row under the original
+    xs = slice(pad + ow // 3, pad + 2 * ow // 3)
+    assert abs(comp[y + 2, xs].mean() - comp[y - 40, xs].mean()) < 4.0
+    assert np.all(comp[pad + 60 : pad + oh - 60, pad + 60 : pad + ow - 60] == 100)  # centre exact
+
+
+def test_seamless_paste_unpadded_sides_feather_and_grain():
+    rng = np.random.default_rng(0)
+    orig = rng.integers(60, 200, (200, 150, 3), dtype=np.uint8)  # noisy, so grain matters
+
+    # Left/right padding only: the top and bottom rows of the original must stay exact.
+    smooth = Image.fromarray(np.full((200, 208, 3), 128, dtype=np.uint8))
+    comp = seamless_paste_original(orig, smooth, 30, 30, 0, 0)
+    assert np.array_equal(comp[0, 60:150], orig[0, 30:120])
+    assert np.array_equal(comp[199, 60:150], orig[199, 30:120])
+    # Grain: the flat generation gains texture in the border.
+    assert comp[:, :20].astype(np.float32).std() > 5.0
+
+    # Big upscale (tiny work canvas): the feather is wider than the old 10-28 px, and pixels
+    # past it stay exact.
+    big = rng.integers(60, 200, (600, 600, 3), dtype=np.uint8)
+    tiny_work = Image.fromarray(np.full((64, 64, 3), 128, dtype=np.uint8))
+    comp = seamless_paste_original(big, tiny_work, 0, 0, 0, 300)
+    y_edge = 599  # last original row
+    assert not np.array_equal(comp[y_edge - 30], big[y_edge - 30])  # inside the feather
+    assert np.array_equal(comp[y_edge - 60], big[y_edge - 60])  # past it (feather = 50)
+    assert np.array_equal(comp[0], big[0])  # top not padded
+
+
+def test_seamless_paste_tiny_and_invalid_inputs():
+    gen = Image.fromarray(np.full((32, 32, 3), 90, dtype=np.uint8))
+    for oh, ow in ((1, 16), (2, 2), (6, 6), (16, 1)):
+        orig = np.full((oh, ow, 3), 100, dtype=np.uint8)
+        comp = seamless_paste_original(orig, gen, 3, 3, 3, 3)
+        assert comp.shape == (oh + 6, ow + 6, 3)
+        assert np.array_equal(comp[3 : 3 + oh, 3 : 3 + ow], orig)  # too small to feather
+    with pytest.raises(ValueError):
+        seamless_paste_original(np.zeros((8, 8, 3), np.uint8), gen, -1, 0, 0, 0)
 
 
 def test_registry_is_extensible():

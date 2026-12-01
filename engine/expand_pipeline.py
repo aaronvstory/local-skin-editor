@@ -2,7 +2,7 @@
 
 Zero second base-model download: reuses the exact same FLUX.2-klein-4B weights with
 fal/flux-2-klein-4B-outpaint-lora hot-swapped in/out. Preserves every interior pixel of
-the original portrait untouched and eliminates boundary tone seams via Lab seam matching.
+the original portrait untouched and hides the border with a local Lab tone match, an upscale-sized feather and grain matching.
 """
 
 from __future__ import annotations
@@ -89,6 +89,104 @@ def build_green_canvas(
     return work_pil, (tw, th), (ww, wh)
 
 
+# Lab (OpenCV uint8 scale) limits on the tone match: L may drift more than colour.
+TONE_LIMIT = np.array([25.0, 15.0, 15.0], dtype=np.float32)
+FEATHER_WORK_PX = 10.0
+TONE_FIELD_SIDE = 256  # the tone field is low-frequency: build it with the original at ~256 px
+EDGE_INSET_PX = 2  # skip the field rows next to the edge: green padding bleeds into them
+
+
+def _outside_distance(th: int, tw: int, pl: int, pt: int, ow: int, oh: int) -> np.ndarray:
+    """Pixel distance from the original rectangle (0 inside it)."""
+    ys = np.arange(th, dtype=np.float32)[:, None]
+    xs = np.arange(tw, dtype=np.float32)[None, :]
+    dy = np.maximum(np.maximum(pt - ys, ys - (pt + oh - 1)), 0.0)
+    dx = np.maximum(np.maximum(pl - xs, xs - (pl + ow - 1)), 0.0)
+    return np.sqrt(dx * dx + dy * dy)
+
+
+def _tone_field(
+    orig_rgb: np.ndarray, gen_nat: np.ndarray, pl: int, pr: int, pt: int, pb: int
+) -> np.ndarray:
+    """Lab shift for the whole canvas that makes the generation match the original's tone.
+
+    Built at low resolution (only colour/exposure drift matters, never detail): the blurred
+    (orig - generated) difference inside the original, matched locally at each edge and
+    easing to the global median further out. Returned at full canvas size, float32.
+    """
+    oh, ow = orig_rgb.shape[:2]
+    th, tw = gen_nat.shape[:2]
+    s = min(1.0, TONE_FIELD_SIDE / float(min(ow, oh)))
+    sw, sh = max(1, round(ow * s)), max(1, round(oh * s))
+    spl, spr, spt, spb = (round(v * s) for v in (pl, pr, pt, pb))
+    area = cv2.INTER_AREA
+    o_lab = cv2.cvtColor(cv2.resize(orig_rgb, (sw, sh), interpolation=area), cv2.COLOR_RGB2LAB)
+    g_reg = gen_nat[pt : pt + oh, pl : pl + ow]
+    g_lab = cv2.cvtColor(cv2.resize(g_reg, (sw, sh), interpolation=area), cv2.COLOR_RGB2LAB)
+    # Clip before blurring so a shifted object or a green-bleed pixel cannot smear a streak.
+    diff = np.clip(o_lab.astype(np.float32) - g_lab.astype(np.float32), -TONE_LIMIT, TONE_LIMIT)
+    diff = cv2.GaussianBlur(diff, (0, 0), max(1.0, min(sw, sh) / 40.0))
+    base = np.median(diff.reshape(-1, 3), axis=0)
+    # Sample the edge a couple of pixels in, then replicate that row/column outward.
+    k = min(EDGE_INSET_PX, (min(sw, sh) - 1) // 2)
+    it, ib = (k if spt else 0), (k if spb else 0)
+    il, ir = (k if spl else 0), (k if spr else 0)
+    core = diff[it : sh - ib, il : sw - ir]
+    field = cv2.copyMakeBorder(core, spt + it, spb + ib, spl + il, spr + ir, cv2.BORDER_REPLICATE)
+    fh, fw = field.shape[:2]
+    reach = max(48.0, 0.15 * min(ow, oh)) * s
+    w = np.exp(-_outside_distance(fh, fw, spl, spt, sw, sh) / reach)[..., None]
+    field = base + (field - base) * w
+    return cv2.resize(field, (tw, th), interpolation=cv2.INTER_LINEAR)
+
+
+def _grain_std(hp: np.ndarray) -> np.ndarray:
+    """Per-channel noise level from high-pass samples (N, 3). MAD, so edges and hair do not
+    count as grain."""
+    return 1.4826 * np.median(np.abs(hp - np.median(hp, axis=0)), axis=0)
+
+
+def _high_pass(img: np.ndarray) -> np.ndarray:
+    f = img.astype(np.float32)
+    return f - cv2.GaussianBlur(f, (0, 0), 1.2)
+
+
+def _add_grain(gen: np.ndarray, orig_rgb: np.ndarray, outside: np.ndarray, seed: int = 0) -> None:
+    """Add the photo's missing sensor grain to the softer upscaled generation, in place.
+    Measures the generation's grain on the visible border only (`outside`, subsampled)."""
+    step = 3
+    o_hp = _high_pass(orig_rgb)[::step, ::step].reshape(-1, 3)
+    g_hp = _high_pass(gen)[::step, ::step][outside[::step, ::step]]
+    if g_hp.size == 0:
+        return
+    missing = np.sqrt(np.maximum(_grain_std(o_hp) ** 2 - _grain_std(g_hp) ** 2, 0.0))
+    if float(missing.max()) < 0.5:
+        return
+    noise = np.random.default_rng(seed).standard_normal(gen.shape[:2], dtype=np.float32)
+    noise = cv2.GaussianBlur(noise, (0, 0), 0.6)
+    noise /= max(1e-6, float(noise.std()))
+    for c in range(3):
+        gen[..., c] += noise * float(missing[c])
+
+
+def _feather_mask(oh: int, ow: int, feather: int, pl: int, pr: int, pt: int, pb: int) -> np.ndarray:
+    """Alpha for the original: 1 inside, smoothstep to 0 across `feather` px on padded sides."""
+    mask = np.ones((oh, ow), dtype=np.float32)
+    if feather < 2:
+        return mask
+    ramp = np.linspace(0.0, 1.0, feather, dtype=np.float32)
+    ramp = ramp * ramp * (3.0 - 2.0 * ramp)
+    if pl > 0:
+        mask[:, :feather] *= ramp[None, :]
+    if pr > 0:
+        mask[:, ow - feather :] *= ramp[::-1][None, :]
+    if pt > 0:
+        mask[:feather, :] *= ramp[:, None]
+    if pb > 0:
+        mask[oh - feather :, :] *= ramp[::-1][:, None]
+    return mask
+
+
 def seamless_paste_original(
     orig_rgb: np.ndarray,
     generated_work_pil: Image.Image,
@@ -97,57 +195,44 @@ def seamless_paste_original(
     pad_top: int,
     pad_bottom: int,
 ) -> np.ndarray:
-    """Match Lab tone along the original boundary strip and paste untouched original pixels."""
+    """Paste the untouched original over the generated canvas without a visible border.
+
+    Three fixes for the seam: a local Lab tone match that varies along each edge, a feather
+    sized to how far the work canvas was upscaled, and sensor grain added to the softer
+    generated border. Pixels more than one feather inside the original stay exact, and
+    sides without padding are never feathered.
+    """
+    if min(pad_left, pad_right, pad_top, pad_bottom) < 0:
+        raise ValueError("Padding values must be non-negative.")
     oh, ow = orig_rgb.shape[:2]
     tw = ow + pad_left + pad_right
     th = oh + pad_top + pad_bottom
+    if not (pad_left or pad_right or pad_top or pad_bottom):
+        return orig_rgb.copy()
+    work_w, work_h = generated_work_pil.size
+    upscale = max(tw / max(1, work_w), th / max(1, work_h), 1.0)
     gen_nat = np.array(generated_work_pil.convert("RGB").resize((tw, th), Image.LANCZOS), dtype=np.uint8)
 
-    # Color/exposure match the generated canvas to the original portrait along the inner
-    # boundary ring so the transition into generated borders has zero visible seam.
-    orig_region = orig_rgb
-    gen_region = gen_nat[pad_top : pad_top + oh, pad_left : pad_left + ow]
-    ring = max(8, min(36, min(ow, oh) // 16))
-    ring_mask = np.zeros((oh, ow), dtype=bool)
-    if pad_left > 0:
-        ring_mask[:, :ring] = True
-    if pad_right > 0:
-        ring_mask[:, -ring:] = True
-    if pad_top > 0:
-        ring_mask[:ring, :] = True
-    if pad_bottom > 0:
-        ring_mask[-ring:, :] = True
-    if not ring_mask.any():
-        return orig_rgb.copy()
+    field = _tone_field(orig_rgb, gen_nat, pad_left, pad_right, pad_top, pad_bottom)
+    gen_lab = cv2.cvtColor(gen_nat, cv2.COLOR_RGB2LAB).astype(np.float32)
+    del gen_nat
+    gen_lab += field
+    del field
+    np.clip(np.rint(gen_lab, out=gen_lab), 0.0, 255.0, out=gen_lab)
+    gen = cv2.cvtColor(gen_lab.astype(np.uint8), cv2.COLOR_LAB2RGB).astype(np.float32)
+    del gen_lab
 
-    orig_lab = cv2.cvtColor(orig_region, cv2.COLOR_RGB2LAB).astype(np.float32)
-    gen_lab_full = cv2.cvtColor(gen_nat, cv2.COLOR_RGB2LAB).astype(np.float32)
-    gen_lab_reg = gen_lab_full[pad_top : pad_top + oh, pad_left : pad_left + ow]
-    for ch in range(3):
-        shift = float(np.median(orig_lab[..., ch][ring_mask] - gen_lab_reg[..., ch][ring_mask]))
-        shift = max(-18.0, min(18.0, shift))
-        gen_lab_full[..., ch] = np.clip(gen_lab_full[..., ch] + shift, 0.0, 255.0)
-    gen_matched = cv2.cvtColor(gen_lab_full.astype(np.uint8), cv2.COLOR_LAB2RGB).astype(np.float32)
+    outside = np.ones((th, tw), dtype=bool)
+    outside[pad_top : pad_top + oh, pad_left : pad_left + ow] = False
+    _add_grain(gen, orig_rgb, outside)
 
-    # Smooth feathered alpha mask strictly along padded sides only (unpadded edges stay 1.0).
-    mask = np.zeros((th, tw), dtype=np.float32)
-    mask[pad_top : pad_top + oh, pad_left : pad_left + ow] = 1.0
-    feather = max(10, min(28, min(ow, oh) // 36))
-    if pad_left > 0:
-        ramp = np.linspace(0.0, 1.0, feather, dtype=np.float32)[None, :]
-        mask[pad_top : pad_top + oh, pad_left : pad_left + feather] *= ramp
-    if pad_right > 0:
-        ramp = np.linspace(1.0, 0.0, feather, dtype=np.float32)[None, :]
-        mask[pad_top : pad_top + oh, pad_left + ow - feather : pad_left + ow] *= ramp
-    if pad_top > 0:
-        ramp = np.linspace(0.0, 1.0, feather, dtype=np.float32)[:, None]
-        mask[pad_top : pad_top + feather, pad_left : pad_left + ow] *= ramp
-    if pad_bottom > 0:
-        ramp = np.linspace(1.0, 0.0, feather, dtype=np.float32)[:, None]
-        mask[pad_top + oh - feather : pad_top + oh, pad_left : pad_left + ow] *= ramp
-
-    alpha = mask[..., None]
-    orig_canvas = np.zeros_like(gen_matched)
-    orig_canvas[pad_top : pad_top + oh, pad_left : pad_left + ow] = orig_rgb.astype(np.float32)
-    comp = orig_canvas * alpha + gen_matched * (1.0 - alpha)
-    return np.clip(np.rint(comp), 0, 255).astype(np.uint8)
+    # The generated border is upscaled from the work canvas, so it is softer than the photo.
+    # A feather a few work pixels wide spreads that sharpness change instead of a hard line.
+    feather = int(round(max(12.0, upscale * FEATHER_WORK_PX)))
+    feather = min(feather, min(ow, oh) // 12)
+    a = _feather_mask(oh, ow, feather, pad_left, pad_right, pad_top, pad_bottom)[..., None]
+    inner = gen[pad_top : pad_top + oh, pad_left : pad_left + ow]
+    inner *= 1.0 - a
+    inner += orig_rgb.astype(np.float32) * a
+    np.clip(np.rint(gen, out=gen), 0, 255, out=gen)
+    return gen.astype(np.uint8)
