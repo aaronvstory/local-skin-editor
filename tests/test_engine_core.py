@@ -11,7 +11,15 @@ from engine.expand_pipeline import (
     compute_expand_padding,
     seamless_paste_original,
 )
-from engine.registry import BaseSkinEngine, ModelSpec, get_model_spec, list_models_status, register_engine
+from engine.prompts_store import resolve_wildcards
+from engine.registry import (
+    BaseSkinEngine,
+    ModelSpec,
+    fit_work_dims,
+    get_model_spec,
+    list_models_status,
+    register_engine,
+)
 from engine.server import app
 from engine.skin_pipeline import recomposite_native
 
@@ -114,3 +122,49 @@ def test_custom_model_register_and_remove(tmp_path, monkeypatch):
     assert rem.status_code == 200
     assert rem.json()["removed_entry"] is True
     assert not any(row["key"] == reg_key for row in rem.json()["models"])
+
+
+def test_prompts_store_api_and_wildcards(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCAL_SKIN_HOME", str(tmp_path))
+    client = TestClient(app)
+
+    r = client.get("/v1/prompts")
+    assert r.status_code == 200
+    body = r.json()
+    assert len(body["portrait_slots"]) == 10
+    assert len(body["edit_slots"]) == 10
+    assert "car" in body["portrait_slots"][0]["title"].lower()
+    assert "natural skin" in body["edit_slots"][0]["title"].lower()
+
+    saved = client.post(
+        "/v1/prompts/save",
+        json={"kind": "portrait", "slot": 2, "title": "Custom Kitchen", "prompt": "Wearing {red|blue} shirt in #Image1"},
+    )
+    assert saved.status_code == 200
+    slot2 = next(s for s in saved.json()["portrait_slots"] if s["slot"] == 2)
+    assert slot2["title"] == "Custom Kitchen"
+    assert "{red|blue}" in slot2["prompt"]
+
+    reset = client.post("/v1/prompts/reset", json={"kind": "portrait", "slot": 2})
+    assert reset.status_code == 200
+    slot2_reset = next(s for s in reset.json()["portrait_slots"] if s["slot"] == 2)
+    assert slot2_reset["title"] != "Custom Kitchen"
+
+    resolved1, picks1 = resolve_wildcards("Edit #Image1 wearing {grey|navy} {hoodie|tee} with {json.eyes}", seed=123)
+    resolved2, picks2 = resolve_wildcards("Edit #Image1 wearing {grey|navy} {hoodie|tee} with {json.eyes}", seed=123)
+    assert resolved1 == resolved2 and picks1 == picks2
+    assert len(picks1) == 2
+    assert "the reference photo" in resolved1
+    assert "{json.eyes}" in resolved1
+
+
+def test_fit_work_dims_and_portrait_edit_validation():
+    w, h = fit_work_dims(1080, 1920, max_side=1024)
+    assert w % 16 == 0 and h % 16 == 0 and max(w, h) <= 1024
+    client = TestClient(app)
+
+    bad_eng = client.post("/v1/portrait/generate", json={"prompt": "test", "engine": "realvisxl"})
+    assert bad_eng.status_code == 400
+
+    empty_prompt = client.post("/v1/edit", json={"image_b64": "data:image/png;base64,AA==", "prompt": "   "})
+    assert empty_prompt.status_code == 400

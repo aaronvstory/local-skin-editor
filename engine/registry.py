@@ -63,6 +63,28 @@ SKIN_PROMPTS = {
 
 EXPAND_PROMPT_DEFAULT = "Fill the green spaces according to the image"
 
+PORTRAIT_ASPECTS: Dict[str, tuple[int, int]] = {
+    "3:4": (832, 1104),
+    "4:5": (896, 1120),
+    "9:16": (720, 1280),
+    "1:1": (1024, 1024),
+    "4:3": (1104, 832),
+    "16:9": (1280, 720),
+}
+
+
+def _snap16(val: int, lo: int = 512, hi: int = 1408) -> int:
+    v = max(lo, min(hi, int(round(val / 16.0) * 16)))
+    return v
+
+
+def fit_work_dims(w: int, h: int, max_side: int = 1024) -> tuple[int, int]:
+    """Scale (w, h) to fit max_side preserving aspect ratio, snapped to multiples of 16."""
+    if w <= 0 or h <= 0:
+        return (832, 1104)
+    scale = min(1.0, float(max_side) / float(max(w, h)))
+    return (_snap16(int(round(w * scale))), _snap16(int(round(h * scale))))
+
 
 def _repo_cache_dir(repo_id: str) -> Path:
     hf_home = configure_hf_env()
@@ -138,6 +160,30 @@ class BaseSkinEngine:
     ) -> Image.Image:
         raise NotImplementedError("This engine does not support local generative expand.")
 
+    def diffuse_portrait(
+        self,
+        ref_pil: Optional[Image.Image],
+        prompt: str,
+        width: int = 832,
+        height: int = 1104,
+        steps: int = 4,
+        seed: int = 42,
+        step_cb: Optional[Callable[[int, int], None]] = None,
+    ) -> Image.Image:
+        raise NotImplementedError("This engine does not support local portrait generation.")
+
+    def diffuse_edit(
+        self,
+        src_pil: Image.Image,
+        prompt: str,
+        ref2_pil: Optional[Image.Image] = None,
+        steps: int = 4,
+        seed: int = 42,
+        max_side: int = 1024,
+        step_cb: Optional[Callable[[int, int], None]] = None,
+    ) -> Image.Image:
+        raise NotImplementedError("This engine does not support local AI image editing.")
+
     def unload(self) -> None:
         self.pipe = None
         self.outpaint_lora_loaded = False
@@ -173,10 +219,10 @@ class Flux2KleinEngine(BaseSkinEngine):
         eta_4090_s="~9s",
         eta_4080_s="~13s",
         eta_m1_pro_s="~38-55s",
-        best_for="Natural matte skin pores + Generative Expand",
-        capabilities=["Skin Realism", "Generative Expand", "Live Texture"],
+        best_for="Portrait Gen, AI Edit, Natural Skin Pores & Expand",
+        capabilities=["Portrait Gen", "AI Edit", "Skin Realism", "Generative Expand"],
         pipeline_type="flux2_klein",
-        description="4-step editing-native FLUX.2 model. Best natural skin pores, fastest, Apache 2.0, supports 72 MB Local Expand LoRA.",
+        description="4-step editing-native FLUX.2 model (Apache 2.0). Powers Reference-to-Portrait selfies, AI instruction edits, natural skin pores, and 72.5 MB Generative Expand.",
     )
 
     OUTPAINT_LORA_REPO = "fal/flux-2-klein-4B-outpaint-lora"
@@ -308,6 +354,90 @@ class Flux2KleinEngine(BaseSkinEngine):
             callback_on_step_end=_cb if step_cb else None,
         ).images[0]
         return out
+
+    def _fit_conditioning_pil(self, pil_img: Image.Image, max_side: int = 1024) -> Image.Image:
+        rgb = pil_img.convert("RGB")
+        w, h = rgb.size
+        if max(w, h) <= max_side:
+            return rgb
+        nw, nh = fit_work_dims(w, h, max_side=max_side)
+        return rgb.resize((nw, nh), Image.LANCZOS)
+
+    def diffuse_portrait(
+        self,
+        ref_pil: Optional[Image.Image],
+        prompt: str,
+        width: int = 832,
+        height: int = 1104,
+        steps: int = 4,
+        seed: int = 42,
+        step_cb: Optional[Callable[[int, int], None]] = None,
+    ) -> Image.Image:
+        assert self.pipe is not None
+        self._set_outpaint_mode(False)
+        eff_steps = max(2, min(8, int(steps)))
+        w = _snap16(width, lo=512, hi=1408)
+        h = _snap16(height, lo=512, hi=1408)
+        eff_prompt = (prompt or "").strip() or (
+            "Candid raw front-facing smartphone selfie of the exact same person, "
+            "natural skin texture with visible pores, deep depth of field, no bokeh."
+        )
+
+        def _cb(_pipe, step_idx, _t, kwargs):
+            if step_cb:
+                step_cb(step_idx + 1, eff_steps)
+            return kwargs
+
+        call_kwargs: Dict[str, Any] = {
+            "prompt": eff_prompt,
+            "width": w,
+            "height": h,
+            "num_inference_steps": eff_steps,
+            "guidance_scale": 1.0,
+            "generator": self._make_generator(seed),
+            "callback_on_step_end": _cb if step_cb else None,
+        }
+        if ref_pil is not None:
+            call_kwargs["image"] = [self._fit_conditioning_pil(ref_pil, max_side=1024)]
+        return self.pipe(**call_kwargs).images[0]
+
+    def diffuse_edit(
+        self,
+        src_pil: Image.Image,
+        prompt: str,
+        ref2_pil: Optional[Image.Image] = None,
+        steps: int = 4,
+        seed: int = 42,
+        max_side: int = 1024,
+        step_cb: Optional[Callable[[int, int], None]] = None,
+    ) -> Image.Image:
+        assert self.pipe is not None
+        self._set_outpaint_mode(False)
+        eff_steps = max(2, min(8, int(steps)))
+        cond_src = self._fit_conditioning_pil(src_pil, max_side=max_side)
+        w, h = fit_work_dims(cond_src.width, cond_src.height, max_side=max_side)
+        images = [cond_src]
+        if ref2_pil is not None:
+            images.append(self._fit_conditioning_pil(ref2_pil, max_side=max_side))
+        eff_prompt = (prompt or "").strip()
+        if not eff_prompt:
+            raise ValueError("Edit prompt is required.")
+
+        def _cb(_pipe, step_idx, _t, kwargs):
+            if step_cb:
+                step_cb(step_idx + 1, eff_steps)
+            return kwargs
+
+        return self.pipe(
+            image=images,
+            prompt=eff_prompt,
+            width=w,
+            height=h,
+            num_inference_steps=eff_steps,
+            guidance_scale=1.0,
+            generator=self._make_generator(seed),
+            callback_on_step_end=_cb if step_cb else None,
+        ).images[0]
 
 
 class RealVisXLEngine(BaseSkinEngine):

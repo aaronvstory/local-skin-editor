@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
+  Camera,
   Check,
   ChevronDown,
   ChevronRight,
@@ -19,9 +20,13 @@ import {
   Sparkles,
   Trash2,
   Upload,
+  Wand2,
 } from "lucide-react";
 import { apiGet, apiPost, defaultBaseUrl, openEngineWs } from "./api.js";
 import CompareCanvas from "./components/CompareCanvas.jsx";
+import EditWorkspace from "./components/EditWorkspace.jsx";
+import HandoffBar from "./components/HandoffBar.jsx";
+import PortraitWorkspace from "./components/PortraitWorkspace.jsx";
 
 function fmtEta(sec) {
   if (sec == null || !Number.isFinite(sec)) return "";
@@ -69,7 +74,7 @@ const ASPECT_OPTIONS = [
 
 export default function App() {
   const baseUrl = useMemo(() => defaultBaseUrl(), []);
-  const [tab, setTab] = useState("skin"); // skin | expand | models
+  const [tab, setTab] = useState("portrait"); // portrait | edit | expand | skin | models
   const [connected, setConnected] = useState(false);
   const [health, setHealth] = useState(null);
   const [models, setModels] = useState([]);
@@ -77,6 +82,41 @@ export default function App() {
   const [progress, setProgress] = useState({ stage: "", pct: 0, detail: "" });
   const [errorMsg, setErrorMsg] = useState("");
   const [statusNotice, setStatusNotice] = useState("");
+
+  // Shared active photo reference so users can move one photo across all 4 modes effortlessly
+  const [activePhoto, setActivePhoto] = useState(null);
+
+  // Portrait Gen state (FLUX.2 klein 4B)
+  const [portInput, setPortInput] = useState(null);
+  const [portSlots, setPortSlots] = useState([]);
+  const [portSlotNum, setPortSlotNum] = useState(1);
+  const [portTitle, setPortTitle] = useState("");
+  const [portPrompt, setPortPrompt] = useState("");
+  const [portDirty, setPortDirty] = useState(false);
+  const [portSavingSlot, setPortSavingSlot] = useState(false);
+  const [portJustSaved, setPortJustSaved] = useState(false);
+  const [portAspect, setPortAspect] = useState("3:4");
+  const [portSteps, setPortSteps] = useState(4);
+  const [portSeedText, setPortSeedText] = useState("");
+  const [portRunning, setPortRunning] = useState(false);
+  const [portResult, setPortResult] = useState(null);
+  const [portHistory, setPortHistory] = useState([]);
+
+  // AI Edit state (FLUX.2 klein 4B)
+  const [editInput, setEditInput] = useState(null);
+  const [editRef2, setEditRef2] = useState(null);
+  const [editSlots, setEditSlots] = useState([]);
+  const [editSlotNum, setEditSlotNum] = useState(1);
+  const [editTitle, setEditTitle] = useState("");
+  const [editPrompt, setEditPrompt] = useState("");
+  const [editDirty, setEditDirty] = useState(false);
+  const [editSavingSlot, setEditSavingSlot] = useState(false);
+  const [editJustSaved, setEditJustSaved] = useState(false);
+  const [editSteps, setEditSteps] = useState(4);
+  const [editSeedText, setEditSeedText] = useState("");
+  const [editRunning, setEditRunning] = useState(false);
+  const [editResult, setEditResult] = useState(null);
+  const [editHistory, setEditHistory] = useState([]);
 
   // Retouch state
   const [skinInput, setSkinInput] = useState(null);
@@ -111,8 +151,12 @@ export default function App() {
   const [confirmDeleteKey, setConfirmDeleteKey] = useState(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
+  const portFileRef = useRef(null);
+  const editFileRef = useRef(null);
+  const editRef2FileRef = useRef(null);
   const skinFileRef = useRef(null);
   const expFileRef = useRef(null);
+  const promptsLoadedRef = useRef(false);
 
   const defaultLockedKeys = useMemo(() => {
     return new Set((health?.classes || []).filter((c) => c.default_locked).map((c) => c.key));
@@ -124,13 +168,40 @@ export default function App() {
     return m;
   }, [health]);
 
+  const applyPromptsPayload = (p, { forceSyncEditors = false } = {}) => {
+    const pSlots = p?.portrait_slots || [];
+    const eSlots = p?.edit_slots || [];
+    setPortSlots(pSlots);
+    setEditSlots(eSlots);
+    if (!promptsLoadedRef.current || forceSyncEditors) {
+      const curP = pSlots.find((s) => s.slot === portSlotNum) || pSlots[0];
+      if (curP) {
+        setPortSlotNum(curP.slot);
+        setPortTitle(curP.title);
+        setPortPrompt(curP.prompt);
+        setPortDirty(false);
+      }
+      const curE = eSlots.find((s) => s.slot === editSlotNum) || eSlots[0];
+      if (curE) {
+        setEditSlotNum(curE.slot);
+        setEditTitle(curE.title);
+        setEditPrompt(curE.prompt);
+        setEditDirty(false);
+      }
+      promptsLoadedRef.current = true;
+    }
+  };
+
   const refreshState = async () => {
     try {
-      const [h, m] = await Promise.all([apiGet(baseUrl, "/v1/health"), apiGet(baseUrl, "/v1/models")]);
+      const reqs = [apiGet(baseUrl, "/v1/health"), apiGet(baseUrl, "/v1/models")];
+      if (!promptsLoadedRef.current) reqs.push(apiGet(baseUrl, "/v1/prompts"));
+      const [h, m, p] = await Promise.all(reqs);
       setHealth(h);
       setModels(m.models || []);
       setDownload(m.download || { state: "idle", pct: 0 });
       setConnected(true);
+      if (p) applyPromptsPayload(p);
       if (h.classes) {
         setLocked((prev) =>
           prev.size > 0 ? prev : new Set(h.classes.filter((c) => c.default_locked).map((c) => c.key))
@@ -140,6 +211,12 @@ export default function App() {
       setConnected(false);
     }
   };
+
+  useEffect(() => {
+    if (!statusNotice) return;
+    const t = setTimeout(() => setStatusNotice(""), 3500);
+    return () => clearTimeout(t);
+  }, [statusNotice]);
 
   useEffect(() => {
     refreshState();
@@ -173,6 +250,24 @@ export default function App() {
     };
   }, [baseUrl]);
 
+  const setInputForTab = (targetTab, payload) => {
+    if (!payload) return;
+    setActivePhoto(payload);
+    if (targetTab === "portrait") {
+      setPortInput(payload);
+      setPortResult(null);
+    } else if (targetTab === "edit") {
+      setEditInput(payload);
+      setEditResult(null);
+    } else if (targetTab === "expand") {
+      setExpInput(payload);
+      setExpResult(null);
+    } else {
+      setSkinInput(payload);
+      setSkinResult(null);
+    }
+  };
+
   // Global clipboard paste into active workspace
   useEffect(() => {
     const onPaste = (e) => {
@@ -183,14 +278,9 @@ export default function App() {
       const reader = new FileReader();
       reader.onload = (ev) => {
         const payload = { name: "clipboard.png", uri: ev.target.result };
-        if (tab === "expand") {
-          setExpInput(payload);
-          setExpResult(null);
-        } else {
-          setTab("skin");
-          setSkinInput(payload);
-          setSkinResult(null);
-        }
+        const dest = tab === "models" ? "portrait" : tab;
+        if (tab === "models") setTab("portrait");
+        setInputForTab(dest, payload);
       };
       reader.readAsDataURL(file);
     };
@@ -203,8 +293,10 @@ export default function App() {
     const onKey = (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
         e.preventDefault();
-        if (tab === "skin") runSkinGenerate();
+        if (tab === "portrait") runPortraitGenerate();
+        else if (tab === "edit") runEditGenerate();
         else if (tab === "expand") runExpandGenerate();
+        else if (tab === "skin") runSkinGenerate();
       } else if (e.key === "Escape" && shortcutsOpen) {
         setShortcutsOpen(false);
       }
@@ -218,13 +310,7 @@ export default function App() {
     try {
       const res = await apiGet(baseUrl, "/v1/demo-portrait");
       const payload = { name: res.name || "demo_portrait.jpg", uri: res.uri };
-      if (targetTab === "expand") {
-        setExpInput(payload);
-        setExpResult(null);
-      } else {
-        setSkinInput(payload);
-        setSkinResult(null);
-      }
+      setInputForTab(targetTab, payload);
     } catch (e) {
       setErrorMsg(e.message);
     }
@@ -233,7 +319,11 @@ export default function App() {
   const readFileInto = (file, setter) => {
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = (ev) => setter({ name: file.name, uri: ev.target.result });
+    reader.onload = (ev) => {
+      const payload = { name: file.name, uri: ev.target.result };
+      setActivePhoto(payload);
+      setter(payload);
+    };
     reader.readAsDataURL(file);
   };
 
@@ -254,6 +344,185 @@ export default function App() {
     } catch (e) {
       setErrorMsg(e.message);
     }
+  };
+
+  const selectPortSlot = (slotNum) => {
+    const found = portSlots.find((s) => s.slot === slotNum);
+    setPortSlotNum(slotNum);
+    setPortTitle(found?.title || `Slot ${slotNum}`);
+    setPortPrompt(found?.prompt || "");
+    setPortDirty(false);
+    setPortJustSaved(false);
+  };
+
+  const savePortSlot = async () => {
+    setPortSavingSlot(true);
+    setErrorMsg("");
+    try {
+      const res = await apiPost(baseUrl, "/v1/prompts/save", {
+        kind: "portrait",
+        slot: portSlotNum,
+        title: portTitle,
+        prompt: portPrompt,
+      });
+      setPortSlots(res.portrait_slots || []);
+      setPortDirty(false);
+      setPortJustSaved(true);
+      setStatusNotice(`Saved Portrait slot ${portSlotNum}.`);
+      setTimeout(() => setPortJustSaved(false), 1800);
+    } catch (e) {
+      setErrorMsg(e.message);
+    } finally {
+      setPortSavingSlot(false);
+    }
+  };
+
+  const resetPortSlot = async () => {
+    setErrorMsg("");
+    try {
+      const res = await apiPost(baseUrl, "/v1/prompts/reset", {
+        kind: "portrait",
+        slot: portSlotNum,
+      });
+      const updated = (res.portrait_slots || []).find((s) => s.slot === portSlotNum);
+      setPortSlots(res.portrait_slots || []);
+      if (updated) {
+        setPortTitle(updated.title);
+        setPortPrompt(updated.prompt);
+      }
+      setPortDirty(false);
+      setStatusNotice(`Reset Portrait slot ${portSlotNum} to default.`);
+    } catch (e) {
+      setErrorMsg(e.message);
+    }
+  };
+
+  const selectEditSlot = (slotNum) => {
+    const found = editSlots.find((s) => s.slot === slotNum);
+    setEditSlotNum(slotNum);
+    setEditTitle(found?.title || `Slot ${slotNum}`);
+    setEditPrompt(found?.prompt || "");
+    setEditDirty(false);
+    setEditJustSaved(false);
+  };
+
+  const saveEditSlot = async () => {
+    setEditSavingSlot(true);
+    setErrorMsg("");
+    try {
+      const res = await apiPost(baseUrl, "/v1/prompts/save", {
+        kind: "edit",
+        slot: editSlotNum,
+        title: editTitle,
+        prompt: editPrompt,
+      });
+      setEditSlots(res.edit_slots || []);
+      setEditDirty(false);
+      setEditJustSaved(true);
+      setStatusNotice(`Saved AI Edit slot ${editSlotNum}.`);
+      setTimeout(() => setEditJustSaved(false), 1800);
+    } catch (e) {
+      setErrorMsg(e.message);
+    } finally {
+      setEditSavingSlot(false);
+    }
+  };
+
+  const resetEditSlot = async () => {
+    setErrorMsg("");
+    try {
+      const res = await apiPost(baseUrl, "/v1/prompts/reset", {
+        kind: "edit",
+        slot: editSlotNum,
+      });
+      const updated = (res.edit_slots || []).find((s) => s.slot === editSlotNum);
+      setEditSlots(res.edit_slots || []);
+      if (updated) {
+        setEditTitle(updated.title);
+        setEditPrompt(updated.prompt);
+      }
+      setEditDirty(false);
+      setStatusNotice(`Reset AI Edit slot ${editSlotNum} to default.`);
+    } catch (e) {
+      setErrorMsg(e.message);
+    }
+  };
+
+  const runPortraitGenerate = async () => {
+    if (!portPrompt.trim() || portRunning) return;
+    setErrorMsg("");
+    if (kleinSpec && !kleinSpec.installed) {
+      await triggerModelDownload("flux2_klein");
+      return;
+    }
+    setPortRunning(true);
+    setProgress({ stage: "preparing", pct: 6, detail: "Preparing FLUX.2 klein portrait generation..." });
+    try {
+      const seedVal = portSeedText.trim() === "" ? -1 : parseInt(portSeedText, 10);
+      const res = await apiPost(baseUrl, "/v1/portrait/generate", {
+        image_b64: portInput?.uri || null,
+        prompt: portPrompt,
+        aspect: portAspect,
+        steps: portSteps,
+        seed: Number.isFinite(seedVal) ? seedVal : -1,
+        engine: "flux2_klein",
+      });
+      setPortResult(res);
+      setPortHistory((prev) => [res, ...prev].slice(0, 14));
+      setActivePhoto({ name: `portrait_${res.job_id}.png`, uri: res.full_uri });
+      refreshState();
+    } catch (e) {
+      if (String(e.message).startsWith("MODEL_NOT_INSTALLED:")) {
+        await triggerModelDownload(e.message.split(":")[1]);
+      } else {
+        setErrorMsg(e.message);
+      }
+    } finally {
+      setPortRunning(false);
+    }
+  };
+
+  const runEditGenerate = async () => {
+    if (!editInput || !editPrompt.trim() || editRunning) return;
+    setErrorMsg("");
+    if (kleinSpec && !kleinSpec.installed) {
+      await triggerModelDownload("flux2_klein");
+      return;
+    }
+    setEditRunning(true);
+    setProgress({ stage: "preparing", pct: 6, detail: "Preparing FLUX.2 klein AI edit..." });
+    try {
+      const seedVal = editSeedText.trim() === "" ? -1 : parseInt(editSeedText, 10);
+      const res = await apiPost(baseUrl, "/v1/edit", {
+        image_b64: editInput.uri,
+        ref_image_b64: editRef2?.uri || null,
+        prompt: editPrompt,
+        steps: editSteps,
+        seed: Number.isFinite(seedVal) ? seedVal : -1,
+        engine: "flux2_klein",
+      });
+      setEditResult(res);
+      setEditHistory((prev) => [res, ...prev].slice(0, 14));
+      setActivePhoto({ name: `edit_${res.job_id}.png`, uri: res.full_uri });
+      refreshState();
+    } catch (e) {
+      if (String(e.message).startsWith("MODEL_NOT_INSTALLED:")) {
+        await triggerModelDownload(e.message.split(":")[1]);
+      } else {
+        setErrorMsg(e.message);
+      }
+    } finally {
+      setEditRunning(false);
+    }
+  };
+
+  const sendImageToTab = (destTab, uri, name) => {
+    if (!uri) return;
+    const payload = { name: name || "studio_image.png", uri };
+    setInputForTab(destTab, payload);
+    setTab(destTab);
+    const labelMap = { portrait: "Portrait Ref", edit: "AI Edit", expand: "Expand", skin: "Retouch" };
+    setStatusNotice(`Loaded into ${labelMap[destTab] || destTab}.`);
   };
 
   const runSkinGenerate = async () => {
@@ -277,6 +546,7 @@ export default function App() {
       setSkinResult(res);
       setSkinZoom("face");
       setSkinHistory((prev) => [res, ...prev].slice(0, 12));
+      setActivePhoto({ name: `retouch_${res.job_id}.png`, uri: res.full_uri });
       refreshState();
     } catch (e) {
       if (String(e.message).startsWith("MODEL_NOT_INSTALLED:")) {
@@ -359,6 +629,7 @@ export default function App() {
       });
       setExpResult(res);
       setExpHistory((prev) => [res, ...prev].slice(0, 12));
+      setActivePhoto({ name: `expand_${res.job_id}.png`, uri: res.full_uri });
       refreshState();
     } catch (e) {
       if (String(e.message).startsWith("MODEL_NOT_INSTALLED:")) {
@@ -450,15 +721,60 @@ export default function App() {
   const zoomOutPct = (expZoomOut / 35) * 100;
 
   const activeExport =
-    tab === "skin" && skinResult
-      ? () => triggerDownload(skinResult.full_uri, `skin_${skinResult.engine}_${skinResult.job_id}.png`)
-      : tab === "expand" && expResult
-        ? () => triggerDownload(expResult.full_uri, `expand_${expAspect.replace(":", "x")}_${expResult.job_id}.png`)
-        : null;
+    tab === "portrait" && portResult
+      ? () => triggerDownload(portResult.full_uri, `portrait_${portResult.seed}_${portResult.job_id}.png`)
+      : tab === "edit" && editResult
+        ? () => triggerDownload(editResult.full_uri, `edit_${editResult.seed}_${editResult.job_id}.png`)
+        : tab === "skin" && skinResult
+          ? () => triggerDownload(skinResult.full_uri, `skin_${skinResult.engine}_${skinResult.job_id}.png`)
+          : tab === "expand" && expResult
+            ? () => triggerDownload(expResult.full_uri, `expand_${expAspect.replace(":", "x")}_${expResult.job_id}.png`)
+            : null;
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#0a0a09] text-[#f5f1e8]">
       {/* Hidden File Inputs */}
+      <input
+        ref={portFileRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => {
+          readFileInto(e.target.files?.[0], (p) => {
+            setPortInput(p);
+            setPortResult(null);
+          });
+          e.target.value = "";
+        }}
+      />
+      <input
+        ref={editFileRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => {
+          readFileInto(e.target.files?.[0], (p) => {
+            setEditInput(p);
+            setEditResult(null);
+          });
+          e.target.value = "";
+        }}
+      />
+      <input
+        ref={editRef2FileRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) {
+            const reader = new FileReader();
+            reader.onload = (ev) => setEditRef2({ name: file.name, uri: ev.target.result });
+            reader.readAsDataURL(file);
+          }
+          e.target.value = "";
+        }}
+      />
       <input
         ref={skinFileRef}
         type="file"
@@ -487,25 +803,27 @@ export default function App() {
       />
 
       {/* 48px Studio Top Chrome */}
-      <header className="flex h-12 shrink-0 items-center justify-between gap-4 border-b border-white/[0.08] bg-[#121211] px-4">
-        <div className="flex items-center gap-2.5 whitespace-nowrap">
+      <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-white/[0.08] bg-[#121211] px-4">
+        <div className="flex items-center gap-2 whitespace-nowrap">
           <BrandMark size={22} />
           <span className="text-[13px] font-semibold tracking-[-0.01em] text-[#f5f1e8]">
             Local Skin Studio
           </span>
         </div>
 
-        {/* Center Recessed Workspace Switcher */}
+        {/* Center Recessed 5-Mode Workspace Switcher */}
         <nav className="flex items-center rounded-lg border border-white/[0.07] bg-[#0a0a09] p-0.5">
           {[
-            ["skin", "Retouch", Sparkles],
+            ["portrait", "Portrait", Camera],
+            ["edit", "AI Edit", Wand2],
             ["expand", "Expand", Expand],
-            ["models", "Models & GPU", HardDrive],
+            ["skin", "Retouch", Sparkles],
+            ["models", "Models", HardDrive],
           ].map(([k, lbl, Icon]) => (
             <button
               key={k}
               onClick={() => setTab(k)}
-              className={`flex items-center gap-1.5 rounded-md px-3 py-1 text-[12px] font-medium whitespace-nowrap cursor-pointer transition-[background-color,color] duration-150 ${
+              className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12px] font-medium whitespace-nowrap cursor-pointer transition-[background-color,color] duration-150 ${
                 tab === k
                   ? "bg-[#22211e] text-[#f5f1e8] shadow-[inset_0_1px_0_rgba(255,250,240,0.08)]"
                   : "text-[#8e897f] hover:text-[#e6e1d7]"
@@ -535,7 +853,7 @@ export default function App() {
             />
             <span className="font-medium text-[#e6e1d7]">{connected ? gpuShort : "Offline"}</span>
             {connected && (
-              <span className="font-mono-num text-[#8e897f]">
+              <span className="hidden xl:inline font-mono-num text-[#8e897f]">
                 {gpu.vram_used_mib || 0}/{gpu.vram_total_mib || 0} MiB
               </span>
             )}
@@ -642,8 +960,147 @@ export default function App() {
         </div>
       )}
 
+      {/* Subtle Status Notice Strip */}
+      {statusNotice && !errorMsg && (
+        <div className="shrink-0 flex items-center justify-between border-b border-[#5ec28d]/20 bg-[#121915] px-4 py-1 text-[11.5px] text-[#9be0b8]">
+          <span className="truncate">{statusNotice}</span>
+          <button
+            onClick={() => setStatusNotice("")}
+            className="ml-3 text-[10.5px] font-medium text-[#7ac89c] hover:text-white whitespace-nowrap cursor-pointer"
+          >
+            OK
+          </button>
+        </div>
+      )}
+
       {/* ================================================================= */}
-      {/* WORKSPACE 1: RETOUCH (SKIN EDITOR)                                */}
+      {/* WORKSPACE 1: PORTRAIT GEN (FLUX.2 KLEIN 4B)                       */}
+      {/* ================================================================= */}
+      {tab === "portrait" && (
+        <PortraitWorkspace
+          refInput={portInput}
+          onPickFile={() => portFileRef.current?.click()}
+          onDropFile={(f) =>
+            readFileInto(f, (p) => {
+              setPortInput(p);
+              setPortResult(null);
+            })
+          }
+          onClearRef={() => {
+            setPortInput(null);
+            setPortResult(null);
+          }}
+          onLoadDemo={() => loadDemoPortrait("portrait")}
+          demoAvailable={Boolean(health?.demo_available)}
+          activePhoto={activePhoto}
+          onUseActivePhoto={() => setInputForTab("portrait", activePhoto)}
+          slots={portSlots}
+          activeSlot={portSlotNum}
+          onSelectSlot={selectPortSlot}
+          titleValue={portTitle}
+          onChangeTitle={(v) => {
+            setPortTitle(v);
+            setPortDirty(true);
+            setPortJustSaved(false);
+          }}
+          promptValue={portPrompt}
+          onChangePrompt={(v) => {
+            setPortPrompt(v);
+            setPortDirty(true);
+            setPortJustSaved(false);
+          }}
+          dirty={portDirty}
+          savingSlot={portSavingSlot}
+          justSaved={portJustSaved}
+          onSaveSlot={savePortSlot}
+          onResetSlot={resetPortSlot}
+          aspectOptions={ASPECT_OPTIONS}
+          aspect={portAspect}
+          onChangeAspect={setPortAspect}
+          steps={portSteps}
+          onChangeSteps={setPortSteps}
+          seedText={portSeedText}
+          onChangeSeedText={setPortSeedText}
+          running={portRunning}
+          isDownloading={isDownloading}
+          progress={progress}
+          result={portResult}
+          history={portHistory}
+          onSelectHistory={(item) => setPortResult(item)}
+          onRun={runPortraitGenerate}
+          onSendImage={sendImageToTab}
+        />
+      )}
+
+      {/* ================================================================= */}
+      {/* WORKSPACE 2: AI INSTRUCTION EDIT (FLUX.2 KLEIN 4B)                */}
+      {/* ================================================================= */}
+      {tab === "edit" && (
+        <EditWorkspace
+          srcInput={editInput}
+          ref2Input={editRef2}
+          onPickSrc={() => editFileRef.current?.click()}
+          onDropSrc={(f) =>
+            readFileInto(f, (p) => {
+              setEditInput(p);
+              setEditResult(null);
+            })
+          }
+          onPickRef2={() => editRef2FileRef.current?.click()}
+          onDropRef2={(f) => {
+            if (!f) return;
+            const reader = new FileReader();
+            reader.onload = (ev) => setEditRef2({ name: f.name, uri: ev.target.result });
+            reader.readAsDataURL(f);
+          }}
+          onClearRef2={() => setEditRef2(null)}
+          onLoadDemo={() => loadDemoPortrait("edit")}
+          demoAvailable={Boolean(health?.demo_available)}
+          activePhoto={activePhoto}
+          onUseActivePhoto={() => setInputForTab("edit", activePhoto)}
+          slots={editSlots}
+          activeSlot={editSlotNum}
+          onSelectSlot={selectEditSlot}
+          titleValue={editTitle}
+          onChangeTitle={(v) => {
+            setEditTitle(v);
+            setEditDirty(true);
+            setEditJustSaved(false);
+          }}
+          promptValue={editPrompt}
+          onChangePrompt={(v) => {
+            setEditPrompt(v);
+            setEditDirty(true);
+            setEditJustSaved(false);
+          }}
+          dirty={editDirty}
+          savingSlot={editSavingSlot}
+          justSaved={editJustSaved}
+          onSaveSlot={saveEditSlot}
+          onResetSlot={resetEditSlot}
+          steps={editSteps}
+          onChangeSteps={setEditSteps}
+          seedText={editSeedText}
+          onChangeSeedText={setEditSeedText}
+          running={editRunning}
+          isDownloading={isDownloading}
+          progress={progress}
+          result={editResult}
+          history={editHistory}
+          onSelectHistory={(item) => setEditResult(item)}
+          onChainOutput={() => {
+            if (!editResult?.full_uri) return;
+            setEditInput({ name: `edit_${editResult.job_id}.png`, uri: editResult.full_uri });
+            setEditResult(null);
+            setStatusNotice("Promoted edit result to source for next pass.");
+          }}
+          onRun={runEditGenerate}
+          onSendImage={sendImageToTab}
+        />
+      )}
+
+      {/* ================================================================= */}
+      {/* WORKSPACE 3: RETOUCH (SKIN EDITOR)                                */}
       {/* ================================================================= */}
       {tab === "skin" && (
         <div className="flex flex-1 min-h-0 overflow-hidden">
@@ -717,20 +1174,23 @@ export default function App() {
                   </div>
                 }
                 toolbarRight={
-                  skinResult && (
-                    <div className="flex items-center gap-2">
-                      <span className="hidden xl:inline font-mono-num text-[11px] text-[#8e897f] whitespace-nowrap">
+                  <div className="flex items-center gap-2">
+                    {skinResult && (
+                      <span className="hidden 2xl:inline font-mono-num text-[11px] text-[#8e897f] whitespace-nowrap">
                         {skinResult.warm_s}s · {skinResult.identity_cos ? `${(skinResult.identity_cos * 100).toFixed(1)}% ID` : ""} · {skinResult.native_dims}
                       </span>
-                      <button
-                        onClick={sendSkinResultToExpand}
-                        className="flex items-center gap-1 rounded-lg border border-white/[0.1] bg-[#181816] px-2.5 py-1 text-[11px] font-medium text-[#f5f1e8] hover:border-[#dfa958]/50 hover:text-[#dfa958] enabled:active:scale-[0.96] whitespace-nowrap cursor-pointer transition-[border-color,color,transform] duration-150"
-                      >
-                        <span>Send to Expand</span>
-                        <ArrowRight className="h-3 w-3" />
-                      </button>
-                    </div>
-                  )
+                    )}
+                    <HandoffBar
+                      currentTab="skin"
+                      onSend={(dest) =>
+                        sendImageToTab(
+                          dest,
+                          skinResult?.full_uri || skinInput?.uri,
+                          skinResult ? `retouch_${skinResult.job_id}.png` : skinInput?.name
+                        )
+                      }
+                    />
+                  </div>
                 }
               />
             ) : (
@@ -762,6 +1222,15 @@ export default function App() {
                       <Upload className="h-3.5 w-3.5" />
                       <span>Open Portrait</span>
                     </button>
+                    {activePhoto && (
+                      <button
+                        onClick={() => setInputForTab("skin", activePhoto)}
+                        className="flex items-center gap-1.5 rounded-lg border border-[#dfa958]/40 bg-[#dfa958]/10 px-3.5 py-2 text-[12.5px] font-medium text-[#f1d5a5] hover:bg-[#dfa958]/18 enabled:active:scale-[0.96] whitespace-nowrap cursor-pointer transition-[background-color,transform] duration-150"
+                      >
+                        <ImagePlus className="h-3.5 w-3.5 text-[#dfa958]" />
+                        <span>Use Active Photo</span>
+                      </button>
+                    )}
                     {health?.demo_available && (
                       <button
                         onClick={() => loadDemoPortrait("skin")}
@@ -1122,22 +1591,32 @@ export default function App() {
                   </span>
                 }
                 toolbarRight={
-                  <button
-                    onClick={sendExpandResultToSkin}
-                    className="flex items-center gap-1 rounded-lg border border-white/[0.1] bg-[#181816] px-2.5 py-1 text-[11px] font-medium text-[#f5f1e8] hover:border-[#dfa958]/50 hover:text-[#dfa958] enabled:active:scale-[0.96] whitespace-nowrap cursor-pointer transition-[border-color,color,transform] duration-150"
-                  >
-                    <span>Send to Retouch</span>
-                    <ArrowRight className="h-3 w-3" />
-                  </button>
+                  <HandoffBar
+                    currentTab="expand"
+                    onSend={(dest) =>
+                      sendImageToTab(dest, expResult.full_uri, `expand_${expResult.job_id}.png`)
+                    }
+                  />
                 }
               />
             ) : expInput ? (
-              <div className="flex flex-1 min-h-0 items-center justify-center p-8">
-                <img
-                  src={expInput.uri}
-                  alt="Ready to expand"
-                  className="max-h-full max-w-full rounded-lg object-contain outline outline-1 -outline-offset-1 outline-white/10 shadow-[0_24px_70px_rgba(0,0,0,0.65)]"
-                />
+              <div className="flex flex-1 min-h-0 flex-col">
+                <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-white/[0.07] bg-[#121211]/90 px-4">
+                  <span className="text-[11.5px] font-medium text-[#c8c3b8] truncate">
+                    Source: <span className="text-[#f5f1e8]">{expInput.name}</span>
+                  </span>
+                  <HandoffBar
+                    currentTab="expand"
+                    onSend={(dest) => sendImageToTab(dest, expInput.uri, expInput.name)}
+                  />
+                </div>
+                <div className="flex flex-1 min-h-0 items-center justify-center p-8">
+                  <img
+                    src={expInput.uri}
+                    alt="Ready to expand"
+                    className="max-h-full max-w-full rounded-lg object-contain outline outline-1 -outline-offset-1 outline-white/10 shadow-[0_24px_70px_rgba(0,0,0,0.65)]"
+                  />
+                </div>
               </div>
             ) : (
               <div className="darkroom-grid relative flex flex-1 flex-col items-center justify-center p-10">
@@ -1166,6 +1645,15 @@ export default function App() {
                       <Upload className="h-3.5 w-3.5" />
                       <span>Open Image</span>
                     </button>
+                    {activePhoto && (
+                      <button
+                        onClick={() => setInputForTab("expand", activePhoto)}
+                        className="flex items-center gap-1.5 rounded-lg border border-[#dfa958]/40 bg-[#dfa958]/10 px-3.5 py-2 text-[12.5px] font-medium text-[#f1d5a5] hover:bg-[#dfa958]/18 enabled:active:scale-[0.96] whitespace-nowrap cursor-pointer transition-[background-color,transform] duration-150"
+                      >
+                        <ImagePlus className="h-3.5 w-3.5 text-[#dfa958]" />
+                        <span>Use Active Photo</span>
+                      </button>
+                    )}
                     {health?.demo_available && (
                       <button
                         onClick={() => loadDemoPortrait("expand")}

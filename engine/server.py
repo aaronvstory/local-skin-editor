@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import os
+import random
 import signal
 import sys
 import threading
@@ -45,9 +46,16 @@ from engine.expand_pipeline import (
     compute_expand_padding,
     seamless_paste_original,
 )
+from engine.prompts_store import (
+    load_prompts,
+    reset_prompt_slots,
+    resolve_wildcards,
+    save_prompt_slot,
+)
 from engine.registry import (
     ENGINE_CLASSES,
     EXPAND_PROMPT_DEFAULT,
+    PORTRAIT_ASPECTS,
     BaseSkinEngine,
     delete_model_cache,
     get_model_spec,
@@ -281,6 +289,41 @@ class ExpandReq(BaseModel):
     lora_scale: float = Field(default=1.1, ge=0.4, le=1.6)
 
 
+class PromptSaveReq(BaseModel):
+    kind: str  # "portrait" | "edit"
+    slot: int = Field(ge=1, le=10)
+    title: str = ""
+    prompt: str = ""
+
+
+class PromptResetReq(BaseModel):
+    kind: str  # "portrait" | "edit"
+    slot: Optional[int] = Field(default=None, ge=1, le=10)
+
+
+class PortraitGenReq(BaseModel):
+    image_b64: Optional[str] = None
+    prompt: str
+    aspect: str = "3:4"
+    width: Optional[int] = Field(default=None, ge=512, le=1408)
+    height: Optional[int] = Field(default=None, ge=512, le=1408)
+    steps: int = Field(default=4, ge=2, le=8)
+    seed: int = -1
+    engine: str = "flux2_klein"
+    output_format: str = "PNG"
+
+
+class EditReq(BaseModel):
+    image_b64: str
+    ref_image_b64: Optional[str] = None
+    prompt: str
+    steps: int = Field(default=4, ge=2, le=8)
+    seed: int = -1
+    max_side: int = Field(default=1024, ge=512, le=1408)
+    engine: str = "flux2_klein"
+    output_format: str = "PNG"
+
+
 @app.get("/v1/health")
 def health() -> Dict[str, Any]:
     idle_rem = None
@@ -289,7 +332,7 @@ def health() -> Dict[str, Any]:
     demo_path = ROOT_DIR / "enhancor-samples" / "source.jpg"
     return {
         "status": "ok",
-        "version": "1.2.0",
+        "version": "1.3.0",
         "busy": RUNTIME.busy,
         "loaded_engine": RUNTIME.loaded_key,
         "idle_unload_s": RUNTIME.idle_unload_s,
@@ -300,6 +343,7 @@ def health() -> Dict[str, Any]:
         "download": RUNTIME.downloader.status(),
         "classes": BISENET_CLASSES,
         "expand_aspects": list(ASPECT_RATIOS.keys()),
+        "portrait_aspects": list(PORTRAIT_ASPECTS.keys()),
     }
 
 
@@ -665,6 +709,226 @@ def _run_expand_sync(req: ExpandReq, job_id: str) -> Dict[str, Any]:
 async def local_expand(req: ExpandReq) -> Dict[str, Any]:
     job_id = uuid.uuid4().hex[:10]
     return await asyncio.to_thread(_run_expand_sync, req, job_id)
+
+
+@app.get("/v1/prompts")
+def get_prompts() -> Dict[str, Any]:
+    return load_prompts()
+
+
+@app.post("/v1/prompts/save")
+def save_prompt(req: PromptSaveReq) -> Dict[str, Any]:
+    try:
+        return save_prompt_slot(
+            kind=req.kind, slot=req.slot, title=req.title, prompt=req.prompt
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/v1/prompts/reset")
+def reset_prompt(req: PromptResetReq) -> Dict[str, Any]:
+    try:
+        return reset_prompt_slots(kind=req.kind, slot=req.slot)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+def _best_effort_id_sim(orig_rgb: np.ndarray, out_rgb: np.ndarray) -> Optional[float]:
+    try:
+        _parser, locator = RUNTIME.ensure_face_tools_locked()
+        return locator.identity_similarity(orig_rgb, out_rgb)
+    except Exception:
+        return None
+
+
+def _run_portrait_sync(req: PortraitGenReq, job_id: str) -> Dict[str, Any]:
+    def emit(stage: str, pct: int, detail: str) -> None:
+        RUNTIME.broadcast_sync(
+            {"type": "progress", "job_id": job_id, "stage": stage, "pct": pct, "detail": detail}
+        )
+
+    spec = get_model_spec(req.engine)
+    if spec is None or spec.pipeline_type != "flux2_klein":
+        raise HTTPException(
+            status_code=400,
+            detail=f"Engine {req.engine} does not support local portrait generation.",
+        )
+    if not is_repo_installed(spec.repo_id):
+        raise HTTPException(status_code=409, detail=f"MODEL_NOT_INSTALLED:{req.engine}")
+
+    eff_seed = int(req.seed) if int(req.seed) >= 0 else random.randint(1, 2_147_483_000)
+    resolved_prompt, picks = resolve_wildcards(req.prompt, eff_seed)
+    if not resolved_prompt:
+        raise HTTPException(status_code=400, detail="Portrait prompt cannot be empty.")
+
+    if req.width and req.height:
+        tw, th = int(req.width), int(req.height)
+    else:
+        tw, th = PORTRAIT_ASPECTS.get(req.aspect, PORTRAIT_ASPECTS["3:4"])
+
+    with RUNTIME.lock:
+        RUNTIME.busy = True
+        try:
+            ref_rgb: Optional[np.ndarray] = None
+            ref_pil: Optional[Image.Image] = None
+            if req.image_b64:
+                emit("preparing", 10, "Preparing reference portrait...")
+                ref_rgb = decode_b64_rgb(req.image_b64)
+                ref_pil = Image.fromarray(ref_rgb)
+
+            eng = RUNTIME.ensure_engine_locked(req.engine, emit_cb=emit)
+
+            def _step(cur: int, tot: int) -> None:
+                pct = 28 + int(round(62.0 * cur / max(1, tot)))
+                mode_lbl = "Ref-to-Portrait" if ref_pil is not None else "Text-to-Portrait"
+                emit("diffusing", pct, f"{mode_lbl} ({spec.label}: step {cur}/{tot})...")
+
+            emit("diffusing", 28, f"Running {spec.label} portrait generation ($0 local)...")
+            t0 = time.perf_counter()
+            out_pil = eng.diffuse_portrait(
+                ref_pil=ref_pil,
+                prompt=resolved_prompt,
+                width=tw,
+                height=th,
+                steps=req.steps,
+                seed=eff_seed,
+                step_cb=_step,
+            )
+            out_u8 = np.array(out_pil.convert("RGB"))
+            warm_s = round(time.perf_counter() - t0, 1)
+            RUNTIME.last_used_ts = time.monotonic()
+
+            emit("scoring", 94, "Measuring facial identity match...")
+            sim = _best_effort_id_sim(ref_rgb, out_u8) if ref_rgb is not None else None
+            gpu_now = detect_device_info()
+            oh, ow = out_u8.shape[:2]
+            fmt = "PNG" if req.output_format.upper() == "PNG" else "JPEG"
+
+            emit("done", 100, f"Generated {ow}x{oh} portrait in {warm_s}s ($0 local)")
+            return {
+                "job_id": job_id,
+                "engine": req.engine,
+                "engine_label": spec.label,
+                "mode": "ref_to_portrait" if ref_pil is not None else "text_to_portrait",
+                "seed": eff_seed,
+                "steps": req.steps,
+                "aspect": req.aspect,
+                "warm_s": warm_s,
+                "dims": f"{ow}x{oh}",
+                "vram_used_mib": gpu_now.get("vram_used_mib", 0),
+                "identity_cos": sim,
+                "resolved_prompt": resolved_prompt,
+                "wildcard_picks": picks,
+                "full_uri": encode_rgb_uri(out_u8, max_dim=None, fmt=fmt, quality=95),
+                "preview_uri": encode_rgb_uri(out_u8, max_dim=1200, fmt="JPEG", quality=93),
+                "ref_uri": encode_rgb_uri(ref_rgb, max_dim=1200, fmt="JPEG", quality=92) if ref_rgb is not None else None,
+            }
+        except HTTPException:
+            raise
+        except Exception as exc:
+            emit("error", 0, f"{type(exc).__name__}: {exc}")
+            raise HTTPException(status_code=500, detail=f"{type(exc).__name__}: {exc}") from exc
+        finally:
+            RUNTIME.busy = False
+
+
+@app.post("/v1/portrait/generate")
+async def local_portrait_generate(req: PortraitGenReq) -> Dict[str, Any]:
+    job_id = uuid.uuid4().hex[:10]
+    return await asyncio.to_thread(_run_portrait_sync, req, job_id)
+
+
+def _run_edit_sync(req: EditReq, job_id: str) -> Dict[str, Any]:
+    def emit(stage: str, pct: int, detail: str) -> None:
+        RUNTIME.broadcast_sync(
+            {"type": "progress", "job_id": job_id, "stage": stage, "pct": pct, "detail": detail}
+        )
+
+    spec = get_model_spec(req.engine)
+    if spec is None or spec.pipeline_type != "flux2_klein":
+        raise HTTPException(
+            status_code=400,
+            detail=f"Engine {req.engine} does not support local AI editing.",
+        )
+    if not is_repo_installed(spec.repo_id):
+        raise HTTPException(status_code=409, detail=f"MODEL_NOT_INSTALLED:{req.engine}")
+
+    eff_seed = int(req.seed) if int(req.seed) >= 0 else random.randint(1, 2_147_483_000)
+    resolved_prompt, picks = resolve_wildcards(req.prompt, eff_seed)
+    if not resolved_prompt:
+        raise HTTPException(status_code=400, detail="Edit instruction prompt cannot be empty.")
+
+    with RUNTIME.lock:
+        RUNTIME.busy = True
+        try:
+            emit("preparing", 10, "Decoding source image for local AI edit...")
+            src_rgb = decode_b64_rgb(req.image_b64)
+            sh, sw = src_rgb.shape[:2]
+            src_pil = Image.fromarray(src_rgb)
+            ref2_pil: Optional[Image.Image] = None
+            if req.ref_image_b64:
+                ref2_rgb = decode_b64_rgb(req.ref_image_b64)
+                ref2_pil = Image.fromarray(ref2_rgb)
+
+            eng = RUNTIME.ensure_engine_locked(req.engine, emit_cb=emit)
+
+            def _step(cur: int, tot: int) -> None:
+                pct = 28 + int(round(62.0 * cur / max(1, tot)))
+                emit("diffusing", pct, f"Editing image ({spec.label}: step {cur}/{tot})...")
+
+            emit("diffusing", 28, f"Running {spec.label} instruction edit ($0 local)...")
+            t0 = time.perf_counter()
+            out_pil = eng.diffuse_edit(
+                src_pil=src_pil,
+                prompt=resolved_prompt,
+                ref2_pil=ref2_pil,
+                steps=req.steps,
+                seed=eff_seed,
+                max_side=req.max_side,
+                step_cb=_step,
+            )
+            out_u8 = np.array(out_pil.convert("RGB"))
+            warm_s = round(time.perf_counter() - t0, 1)
+            RUNTIME.last_used_ts = time.monotonic()
+
+            emit("scoring", 94, "Measuring facial identity preservation...")
+            sim = _best_effort_id_sim(src_rgb, out_u8)
+            gpu_now = detect_device_info()
+            oh, ow = out_u8.shape[:2]
+            fmt = "PNG" if req.output_format.upper() == "PNG" else "JPEG"
+
+            emit("done", 100, f"Edited {ow}x{oh} image in {warm_s}s ($0 local)")
+            return {
+                "job_id": job_id,
+                "engine": req.engine,
+                "engine_label": spec.label,
+                "seed": eff_seed,
+                "steps": req.steps,
+                "warm_s": warm_s,
+                "orig_dims": f"{sw}x{sh}",
+                "out_dims": f"{ow}x{oh}",
+                "vram_used_mib": gpu_now.get("vram_used_mib", 0),
+                "identity_cos": sim,
+                "resolved_prompt": resolved_prompt,
+                "wildcard_picks": picks,
+                "full_uri": encode_rgb_uri(out_u8, max_dim=None, fmt=fmt, quality=95),
+                "preview_uri": encode_rgb_uri(out_u8, max_dim=1200, fmt="JPEG", quality=93),
+                "orig_uri": encode_rgb_uri(src_rgb, max_dim=1200, fmt="JPEG", quality=92),
+            }
+        except HTTPException:
+            raise
+        except Exception as exc:
+            emit("error", 0, f"{type(exc).__name__}: {exc}")
+            raise HTTPException(status_code=500, detail=f"{type(exc).__name__}: {exc}") from exc
+        finally:
+            RUNTIME.busy = False
+
+
+@app.post("/v1/edit")
+async def local_edit(req: EditReq) -> Dict[str, Any]:
+    job_id = uuid.uuid4().hex[:10]
+    return await asyncio.to_thread(_run_edit_sync, req, job_id)
 
 
 # Serve built React studio UI if present (supports both repo web/dist and packaged resources/web).
