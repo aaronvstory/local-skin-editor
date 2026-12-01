@@ -253,10 +253,9 @@ export default function App() {
   const expFileRef = useRef(null);
   const stripFileRef = useRef(null);
   const promptsLoadedRef = useRef(false);
+  const lockedInitRef = useRef(false); // engine default locks applied once
+  const recompSeqRef = useRef(0); // only the newest re-blend response may land
 
-  const defaultLockedKeys = useMemo(() => {
-    return new Set((health?.classes || []).filter((c) => c.default_locked).map((c) => c.key));
-  }, [health]);
 
 
   const applyPromptsPayload = (p, { forceSyncEditors = false } = {}) => {
@@ -285,10 +284,9 @@ export default function App() {
       setDownload(m.download || { state: "idle", pct: 0 });
       setConnected(true);
       if (p) applyPromptsPayload(p);
-      if (h.classes) {
-        setLocked((prev) =>
-          prev.size > 0 ? prev : new Set(h.classes.filter((c) => c.default_locked).map((c) => c.key))
-        );
+      if (h.classes && !lockedInitRef.current) {
+        lockedInitRef.current = true;
+        setLocked(new Set(h.classes.filter((c) => c.default_locked).map((c) => c.key)));
       }
     } catch {
       setConnected(false);
@@ -393,12 +391,9 @@ export default function App() {
           setHealth(msg.health);
           setModels(msg.models || []);
           setDownload(msg.health?.download || { state: "idle", pct: 0 });
-          if (msg.health?.classes) {
-            setLocked((prev) =>
-              prev.size > 0
-                ? prev
-                : new Set(msg.health.classes.filter((c) => c.default_locked).map((c) => c.key))
-            );
+          if (msg.health?.classes && !lockedInitRef.current) {
+            lockedInitRef.current = true;
+            setLocked(new Set(msg.health.classes.filter((c) => c.default_locked).map((c) => c.key)));
           }
         } else if (msg.type === "progress") {
           setProgress({ stage: msg.stage, pct: msg.pct || 0, detail: msg.detail || "" });
@@ -428,6 +423,7 @@ export default function App() {
     } else {
       setSkinInput(payload);
       setSkinResult(null);
+      setSkinCompareId(null);
     }
   };
 
@@ -795,6 +791,8 @@ export default function App() {
     setStatusNotice(`Loaded into ${labelMap[destTab] || destTab}.`);
   };
 
+  const skinSupportsId = selectedModelSpec ? selectedModelSpec.supports_id_guidance !== false : true;
+  const batchLookList = SKIN_LOOKS.filter((l) => skinSupportsId || l.key !== "likeness");
   const skinParamsNow = () => ({
     mode: skinMode,
     sigma_lie_enabled: skinSigmaLie,
@@ -806,7 +804,11 @@ export default function App() {
     lora_scale: skinLoraScale,
   });
   const skinLookNow = () => {
-    const key = matchLook(SKIN_LOOKS, sigmaToPore(skinSigmaFactor), idToLock(skinIdLock, skinIdStrength));
+    if (!skinSigmaLie) return "Custom";
+    const pore = sigmaToPore(skinSigmaFactor);
+    const key = skinSupportsId
+      ? matchLook(SKIN_LOOKS, pore, idToLock(skinIdLock, skinIdStrength))
+      : matchLook(SKIN_LOOKS.map((l) => ({ ...l, lock: 0 })), pore, 0);
     return SKIN_LOOKS.find((l) => l.key === key)?.short || "Custom";
   };
 
@@ -815,15 +817,21 @@ export default function App() {
     if (!batchOpen) return [{ params: skinParamsNow(), lookLabel: skinLookNow() }];
     const detailLora = findDetailLora(loras, skinModel);
     const runs = [];
+    const seen = new Set();
+    const currentKey = skinSigmaLie
+      ? matchLook(SKIN_LOOKS, sigmaToPore(skinSigmaFactor), skinSupportsId ? idToLock(skinIdLock, skinIdStrength) : 0)
+      : null;
     for (const key of ["current", ...batchLookList.map((l) => l.key)]) {
       if (!batchLooks.has(key)) continue;
+      if (key === "current" && currentKey && batchLooks.has(currentKey)) continue;
       const look = SKIN_LOOKS.find((l) => l.key === key);
       for (const [mode] of BATCH_MODES) {
         if (!batchModes.has(mode)) continue;
-        runs.push({
-          params: { ...skinParamsNow(), ...(look ? lookParams(look, detailLora) : {}), mode },
-          lookLabel: look ? look.short : skinLookNow(),
-        });
+        const params = { ...skinParamsNow(), ...(look ? lookParams(look, detailLora) : {}), mode };
+        const sig = JSON.stringify(params);
+        if (seen.has(sig)) continue;
+        seen.add(sig);
+        runs.push({ params, lookLabel: look ? look.short : skinLookNow() });
       }
     }
     return runs;
@@ -841,7 +849,7 @@ export default function App() {
     const srcPath = skinInput?.path || "";
     const taggedName = buildTaggedFilename({
       sourceName: skinInput?.name || "skin",
-      mode: `skin-${params.mode}`,
+      mode: `skin-${params.mode}-${lookLabel.toLowerCase()}-r${realism.toFixed(1)}`,
       engineKey: skinModel,
       sigmaLie: params.sigma_lie_enabled,
       idGuidance: params.id_guidance_enabled,
@@ -896,6 +904,10 @@ export default function App() {
       // Sequential: the engine has one GPU worker. A failed run stops the batch; finished takes stay.
       for (let i = 0; i < runs.length; i++) {
         setBatchStep(runs.length > 1 ? { i: i + 1, n: runs.length } : null);
+        if (runs.length > 1) {
+          const mode = runs[i].params.mode === "heavy" ? "Heavy" : "Standard";
+          setProgress({ stage: "batch", pct: Math.round(6 + (i / runs.length) * 90), detail: `Take ${i + 1} of ${runs.length} · ${runs[i].lookLabel} ${mode}` });
+        }
         await runSkinOnce(runs[i]);
       }
       refreshState();
@@ -915,12 +927,14 @@ export default function App() {
     if (!skinResult?.job_id) return;
     try {
       const jobId = skinResult.job_id;
+      const seq = ++recompSeqRef.current;
       const res = await apiPost(baseUrl, "/v1/skin/recomposite", {
         job_id: jobId,
         texture: nextTex,
         locked: Array.from(nextLockedSet),
       });
-      // Each take keeps its own blend: switching takes and back shows what you dialled in.
+      if (seq !== recompSeqRef.current) return; // a newer slider / pill change already went out
+      // Each take keeps its own blend and areas: switching takes and back shows what you dialled in.
       const patch = { ...res, texture: nextTex };
       setSkinResult((prev) => (prev?.job_id === jobId ? { ...prev, ...patch } : prev));
       setSkinHistory((prev) => prev.map((t) => (t.job_id === jobId ? { ...t, ...patch } : t)));
@@ -1060,12 +1074,11 @@ export default function App() {
     if (!expResult?.full_uri) return;
     setSkinInput({ name: `expand_${expResult.job_id}.png`, uri: expResult.full_uri });
     setSkinResult(null);
+      setSkinCompareId(null);
     setTab("skin");
   };
 
-  const skinSupportsId = selectedModelSpec ? selectedModelSpec.supports_id_guidance !== false : true;
-  const batchLookList = SKIN_LOOKS.filter((l) => skinSupportsId || l.key !== "likeness");
-  const batchCount = batchOpen ? batchLooks.size * batchModes.size : 1;
+  const batchCount = batchOpen ? plannedSkinRuns().length : 1;
   const skinCompareTake =
     skinCompareId && skinResult && skinCompareId !== skinResult.job_id
       ? skinHistory.find((t) => t.job_id === skinCompareId) || null
@@ -1150,6 +1163,7 @@ export default function App() {
           readFileInto(e.target.files?.[0], (p) => {
             setSkinInput(p);
             setSkinResult(null);
+      setSkinCompareId(null);
           });
           e.target.value = "";
         }}
@@ -1547,6 +1561,8 @@ export default function App() {
             onSelect={(t) => {
               setSkinResult(t);
               setTexture(t.texture ?? 0.37);
+              if (Array.isArray(t.locked)) setLocked(new Set(t.locked));
+              setActivePhoto({ name: t.taggedFilename, uri: t.full_uri, path: t.sourcePath });
               if (skinCompareId === t.job_id) setSkinCompareId(null);
             }}
             onCompare={(t) => setSkinCompareId(t ? t.job_id : null)}
@@ -1560,6 +1576,7 @@ export default function App() {
               readFileInto(e.dataTransfer.files?.[0], (p) => {
                 setSkinInput(p);
                 setSkinResult(null);
+      setSkinCompareId(null);
               });
             }}
             className="darkroom-stage relative flex flex-1 min-w-0 min-h-0 flex-col"
@@ -1836,8 +1853,9 @@ export default function App() {
                     step="0.02"
                     value={texture}
                     onChange={(e) => setTexture(Number(e.target.value))}
-                    onMouseUp={() => skinResult && runLiveRecomposite(texture, locked)}
-                    onTouchEnd={() => skinResult && runLiveRecomposite(texture, locked)}
+                    disabled={skinRunning}
+                    onMouseUp={() => skinResult && !skinRunning && runLiveRecomposite(texture, locked)}
+                    onTouchEnd={() => skinResult && !skinRunning && runLiveRecomposite(texture, locked)}
                     style={{ "--pct": `${texturePct}%` }}
                     className="studio-slider"
                   />
@@ -1852,6 +1870,7 @@ export default function App() {
                 classes={health?.classes || []}
                 locked={locked}
                 onChange={changeLocked}
+                disabled={skinRunning}
                 onHover={hoverLockClass}
                 onHoverEnd={() => setMaskHoverUri(null)}
               />

@@ -26,7 +26,7 @@ const pillCls = (on) =>
       : "border-white/[0.07] bg-[#171715] text-[#a8a296] hover:text-[#d8d3c8]"
   }`;
 
-export default function RegionPicker({ classes = [], locked, onChange, onHover, onHoverEnd }) {
+export default function RegionPicker({ classes = [], locked, onChange, onHover, onHoverEnd, disabled = false }) {
   const [moreOpen, setMoreOpen] = useState(false);
   const allKeys = classes.map((c) => c.key);
   const gets = (keys) => keys.every((k) => !locked.has(k));
@@ -39,7 +39,9 @@ export default function RegionPicker({ classes = [], locked, onChange, onHover, 
     }
     onChange(next);
   };
-  const applyPreset = (p) => onChange(new Set(allKeys.filter((k) => !p.gets.includes(k))));
+  // Until the engine lists its classes, a preset would build an empty lock set (= texture everywhere).
+  const ready = allKeys.length > 0 && !disabled;
+  const applyPreset = (p) => ready && onChange(new Set(allKeys.filter((k) => !p.gets.includes(k))));
   const presetActive = (p) => allKeys.length > 0 && allKeys.every((k) => locked.has(k) === !p.gets.includes(k));
   const extras = classes.filter((c) => !SKIN_KEYS.has(c.key));
   const count = SKIN_AREAS.filter((a) => gets(a.keys)).length + extras.filter((c) => !locked.has(c.key)).length;
@@ -64,7 +66,8 @@ export default function RegionPicker({ classes = [], locked, onChange, onHover, 
             key={p.label}
             type="button"
             onClick={() => applyPreset(p)}
-            className={`truncate rounded-md border px-2 py-1.5 text-[11px] font-medium whitespace-nowrap cursor-pointer ${
+            disabled={!ready}
+            className={`truncate disabled:opacity-40 rounded-md border px-2 py-1.5 text-[11px] font-medium whitespace-nowrap cursor-pointer ${
               presetActive(p)
                 ? "border-[#dfa958]/50 bg-[#dfa958]/10 text-[#f5dca8]"
                 : "border-white/[0.08] bg-[#171715] text-[#d8d3c8] hover:border-white/[0.16]"
@@ -77,7 +80,7 @@ export default function RegionPicker({ classes = [], locked, onChange, onHover, 
 
       <div className="mt-2 grid grid-cols-2 gap-1">
         {SKIN_AREAS.map((a) => (
-          <button key={a.label} type="button" onClick={() => toggle(a.keys)} className={pillCls(gets(a.keys))} {...hoverProps(a.keys[0])}>
+          <button key={a.label} type="button" disabled={!ready} onClick={() => toggle(a.keys)} className={`${pillCls(ready && gets(a.keys))} disabled:opacity-40`} {...hoverProps(a.keys[0])}>
             {a.label}
           </button>
         ))}
@@ -88,14 +91,14 @@ export default function RegionPicker({ classes = [], locked, onChange, onHover, 
         onClick={() => setMoreOpen((v) => !v)}
         className="mt-2 flex w-full items-center justify-between rounded-md border border-white/[0.06] bg-[#0e0e0d] px-2.5 py-1.5 text-[11px] font-medium text-[#cbc5b8] hover:text-[#f5f1e8] cursor-pointer"
       >
-        <span className="truncate whitespace-nowrap">More · eyes, hair, clothes (kept)</span>
+        <span className="truncate whitespace-nowrap">More areas · usually left as is</span>
         {moreOpen ? <ChevronDown className="h-3.5 w-3.5 shrink-0" /> : <ChevronRight className="h-3.5 w-3.5 shrink-0" />}
       </button>
 
       {moreOpen && (
         <div className="mt-2 grid grid-cols-2 gap-1">
           {extras.map((c) => (
-            <button key={c.key} type="button" onClick={() => toggle([c.key])} title={c.label} className={pillCls(!locked.has(c.key))} {...hoverProps(c.key)}>
+            <button key={c.key} type="button" disabled={!ready} onClick={() => toggle([c.key])} title={c.label} className={`${pillCls(!locked.has(c.key))} disabled:opacity-40`} {...hoverProps(c.key)}>
               {c.label}
             </button>
           ))}

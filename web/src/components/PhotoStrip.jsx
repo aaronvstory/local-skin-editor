@@ -61,7 +61,7 @@ export default function PhotoStrip({
   onToggleAutoSave,
 }) {
   const [dragging, setDragging] = useState(false);
-  const [measured, setMeasured] = useState({}); // id -> "WxH" for sources (thumb = the full image)
+  const [measured, setMeasured] = useState({}); // uri -> "WxH" for sources (thumb = the full image)
 
   return (
     <div
@@ -170,7 +170,7 @@ export default function PhotoStrip({
               const badge = KIND_BADGE[item.kind] || KIND_BADGE.source;
               const cmpIdx = compareIds.indexOf(item.id);
               const isSelectedCmp = cmpIdx >= 0;
-              const dims = item.dims || measured[item.id];
+              const dims = item.dims || measured[item.uri];
               return (
                 <div
                   key={item.id}
@@ -192,9 +192,9 @@ export default function PhotoStrip({
                     className="h-[62px] w-full object-cover"
                     onLoad={(e) => {
                       // Sources show the full image as the thumb, so its natural size is the photo size.
-                      if (!item.dims && !item.thumbUri && !measured[item.id]) {
+                      if (!item.dims && !item.thumbUri && !measured[item.uri]) {
                         const { naturalWidth: w, naturalHeight: h } = e.currentTarget;
-                        if (w) setMeasured((m) => ({ ...m, [item.id]: `${w}x${h}` }));
+                        if (w) setMeasured((m) => ({ ...m, [item.uri]: `${w}x${h}` }));
                       }
                     }}
                   />
@@ -251,12 +251,10 @@ export default function PhotoStrip({
                   {/* Bottom detail: what it is, then when · size · GPU seconds */}
                   <div className="flex flex-1 flex-col justify-center gap-px bg-[#141412] px-1.5">
                     <span className="truncate text-[9.5px] font-medium text-[#e6e1d7]">{item.label || item.name}</span>
-                    <span className="truncate font-mono-num text-[9px] text-[#a8a296]">
-                      {item.settings && item.kind !== "source" ? item.settings : metaLine(item, dims)}
-                    </span>
-                    {item.kind !== "source" && (
-                      <span className="truncate font-mono-num text-[9px] text-[#8f897d]">{metaLine(item, dims)}</span>
+                    {item.kind !== "source" && item.settings && (
+                      <span className="truncate font-mono-num text-[9px] text-[#a8a296]">{item.settings}</span>
                     )}
+                    <span className="truncate font-mono-num text-[9px] text-[#8f897d]">{metaLine(item, dims)}</span>
                   </div>
                 </div>
               );

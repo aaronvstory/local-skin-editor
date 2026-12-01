@@ -39,7 +39,7 @@ export default function TakesRail({ takes, activeId, compareId, onSelect, onComp
                 {active ? "A" : "B"}
               </span>
             )}
-            {!active && (
+            {activeId && !active && (
               <button
                 type="button"
                 onClick={() => onCompare(isB ? null : t)}

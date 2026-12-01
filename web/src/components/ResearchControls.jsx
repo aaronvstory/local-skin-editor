@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { ChevronDown, ChevronRight, FolderPlus, SlidersHorizontal, Sparkles } from "lucide-react";
 import {
+  DETAIL_LORA_IDS,
   EDIT_LOOKS,
   LORA_PORE_THRESHOLD,
   SKIN_LOOKS,
@@ -60,8 +61,8 @@ export default function ResearchControls({
   // ── SIMPLE MODE (Default): two plain dials + named chips that move them ──
   if (!advancedMode) {
     const isSkin = mode === "skin";
-    const looks = (isSkin ? SKIN_LOOKS : EDIT_LOOKS).filter((l) => supportsId || l.lock === 0 || isSkin);
-    const pore = sigmaToPore(sigmaLieFactor);
+    const looks = (isSkin ? SKIN_LOOKS : EDIT_LOOKS).filter((l) => supportsId || (isSkin ? l.key !== "likeness" : l.lock === 0));
+    const pore = sigmaLieEnabled ? sigmaToPore(sigmaLieFactor) : -100; // Sigma-Lie off matches no named look
     const lock = supportsId ? idToLock(idGuidanceEnabled, idGuidanceStrength) : 0;
     // Without ID Lock (MLX on Mac) only the pore dial tells the looks apart.
     const active = supportsId
@@ -76,7 +77,8 @@ export default function ResearchControls({
       if (detailLora && p >= LORA_PORE_THRESHOLD && !loraId) {
         onChangeLoraId(detailLora.id);
         onChangeLoraScale(detailLora.default_weight || 0.65);
-      } else if (detailLora && p < LORA_PORE_THRESHOLD && loraId === detailLora.id) {
+      } else if (p < LORA_PORE_THRESHOLD && DETAIL_LORA_IDS.includes(loraId)) {
+        // Also when this model has no detail LoRA: do not carry one over from another model.
         onChangeLoraId("");
       }
     };
@@ -131,7 +133,7 @@ export default function ResearchControls({
           )}
         </div>
 
-        <div className={`grid gap-1.5 ${looks.length === 3 ? "grid-cols-3" : "grid-cols-2"}`}>
+        <div className={`grid gap-1.5 ${looks.length === 3 ? "grid-cols-3" : looks.length === 2 ? "grid-cols-2" : "grid-cols-1"}`}>
           {looks.map((l) => (
             <button
               key={l.key}
@@ -152,7 +154,14 @@ export default function ResearchControls({
           {activeLook ? activeLook.tip : "Custom mix · chips are starting points"}
         </p>
 
-        {isSkin && dial("Pore detail", pore, poreLabel(pore, Boolean(loraId)), setPore)}
+        {isSkin &&
+          dial(
+            "Pore detail",
+            Math.max(0, pore),
+            supportsSigma || supportsLora ? poreLabel(pore, supportsLora && DETAIL_LORA_IDS.includes(loraId)) : "n/a",
+            setPore,
+            !supportsSigma && !supportsLora
+          )}
         {dial("Face lock", lock, supportsId ? lockLabel(lock) : "n/a", setLock, !supportsId)}
 
         {onToggleAdvanced && (

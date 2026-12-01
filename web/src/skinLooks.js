@@ -8,9 +8,9 @@ export const LORA_PORE_THRESHOLD = 70;
 export const DETAIL_LORA_IDS = ["hf_f2k_4b_consist"];
 
 export const SKIN_LOOKS = [
-  { key: "natural", label: "Natural", short: "Natural", pore: 40, lock: 63, tip: "Balanced pores, medium face lock" },
+  { key: "natural", label: "Natural", short: "Natural", pore: 40, lock: 62.5, tip: "Balanced pores, medium face lock" },
   { key: "crisp", label: "Crisp", short: "Crisp", pore: 80, lock: 0, tip: "Strongest pores + detail LoRA, face lock off" },
-  { key: "likeness", label: "Max likeness", short: "Likeness", pore: 20, lock: 88, tip: "Gentle pores, strongest face lock" },
+  { key: "likeness", label: "Max likeness", short: "Likeness", pore: 20, lock: 87.5, tip: "Gentle pores, strongest face lock" },
 ];
 
 // AI Edit has no pore dial: only the face lock matters there.
@@ -28,7 +28,7 @@ export const sigmaToPore = (sigma) => clamp(Math.round(((-0.03 - sigma) / 0.05) 
 export const lockToId = (lock) =>
   lock <= 0
     ? { enabled: false }
-    : { enabled: true, strength: round((0.4 * clamp(lock, 0, 100)) / 100, 3), end: round(0.7 + (0.1 * clamp(lock, 0, 100)) / 100, 3) };
+    : { enabled: true, strength: round((0.4 * clamp(lock, 0, 100)) / 100, 3), end: lock >= 80 ? 0.8 : 0.75 }; // strong lock holds longer
 export const idToLock = (enabled, strength) => (enabled ? clamp(Math.round((strength / 0.4) * 100), 0, 100) : 0);
 
 export const poreLabel = (pore, loraOn) =>

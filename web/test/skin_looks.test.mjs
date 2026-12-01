@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  EDIT_LOOKS,
   SKIN_LOOKS,
   idToLock,
   lockToId,
@@ -18,7 +19,8 @@ test("named looks keep the old preset values", () => {
   // The three former presets: Natural sigma -0.05 / ID 0.25, Crisp -0.07 / ID off + LoRA, Fidelity -0.04 / ID 0.35.
   const n = lookParams(look("natural"), LORA);
   assert.equal(n.sigma_lie_factor, -0.05);
-  assert.ok(Math.abs(n.id_guidance_strength - 0.25) < 0.01);
+  assert.equal(n.id_guidance_strength, 0.25);
+  assert.equal(n.id_guidance_end, 0.75);
   assert.equal(n.lora_id, null);
 
   const c = lookParams(look("crisp"), LORA);
@@ -29,7 +31,13 @@ test("named looks keep the old preset values", () => {
 
   const f = lookParams(look("likeness"), LORA);
   assert.equal(f.sigma_lie_factor, -0.04);
-  assert.ok(Math.abs(f.id_guidance_strength - 0.35) < 0.01);
+  assert.equal(f.id_guidance_strength, 0.35);
+  assert.equal(f.id_guidance_end, 0.8);
+});
+
+test("AI Edit strict identity keeps its old values", () => {
+  const id = lockToId(EDIT_LOOKS.find((l) => l.key === "strict").lock);
+  assert.deepEqual(id, { enabled: true, strength: 0.3, end: 0.75 });
 });
 
 test("crisp without an installed detail LoRA runs without one", () => {
