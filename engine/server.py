@@ -302,14 +302,14 @@ class ExpandReq(BaseModel):
 
 
 class PromptSaveReq(BaseModel):
-    kind: str = "edit"
+    kind: str  # must be "edit"
     slot: int = Field(ge=1, le=10)
     title: str = ""
     prompt: str = ""
 
 
 class PromptResetReq(BaseModel):
-    kind: str = "edit"
+    kind: str  # must be "edit"
     slot: Optional[int] = Field(default=None, ge=1, le=10)
 
 

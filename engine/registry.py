@@ -623,6 +623,7 @@ class RealVisXLEngine(BaseSkinEngine):
         mode: str,
         seed: int = 42,
         step_cb: Optional[Callable[[int, int], None]] = None,
+        **_extra: Any,
     ) -> Image.Image:
         import torch
 

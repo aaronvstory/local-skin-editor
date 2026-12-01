@@ -76,7 +76,13 @@ def test_fastapi_health_models_and_pna_cors():
     assert r.status_code == 200
     body = r.json()
     assert body["status"] == "ok"
-    assert body["version"].startswith("1.")
+    import json
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    pkg_ver = json.loads((root / "electron" / "package.json").read_text(encoding="utf-8"))["version"]
+    build_ver = json.loads((root / "electron" / "build-info.json").read_text(encoding="utf-8"))["version"]
+    assert body["version"] == pkg_ver == build_ver
     assert body["loaded_engine"] is None  # Zero preload on startup!
     assert len(body["classes"]) == 19
 
@@ -142,6 +148,8 @@ def test_prompts_store_api_and_wildcards(tmp_path, monkeypatch):
         json={"kind": "portrait", "slot": 1, "title": "Old", "prompt": "disallowed"},
     )
     assert bad_kind.status_code == 400
+    assert client.post("/v1/prompts/reset", json={"kind": "portrait", "slot": 1}).status_code == 400
+    assert client.post("/v1/prompts/reset", json={}).status_code == 422
 
     saved = client.post(
         "/v1/prompts/save",
@@ -175,6 +183,11 @@ def test_fit_work_dims_and_edit_validation():
 
     bad_eng = client.post("/v1/edit", json={"image_b64": "data:image/png;base64,AA==", "prompt": "test", "engine": "realvisxl"})
     assert bad_eng.status_code == 400
+
+    for removed in ("flux2_klein_base", "flux2_klein_9b", "qwen_image_21_turbo"):
+        assert client.post("/v1/skin/enhance", json={"image_b64": "data:image/png;base64,AA==", "engine": removed}).status_code == 400
+        assert client.post("/v1/edit", json={"image_b64": "data:image/png;base64,AA==", "prompt": "x", "engine": removed}).status_code == 400
+        assert client.post("/v1/models/download", json={"model_key": removed}).status_code == 400
 
     empty_prompt = client.post("/v1/edit", json={"image_b64": "data:image/png;base64,AA==", "prompt": "   "})
     assert empty_prompt.status_code == 400

@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
-  Camera,
   Check,
   ChevronDown,
   ChevronRight,
@@ -777,7 +776,7 @@ export default function App() {
     const payload = { name: name || "studio_image.png", uri, path: sourcePath || activePhoto?.path || "" };
     setInputForTab(destTab, payload);
     setTab(destTab);
-    const labelMap = { edit: "AI Edit", expand: "Expand", skin: "Retouch" };
+    const labelMap = { edit: "AI Edit", expand: "Expand", skin: "Skin" };
     setStatusNotice(`Loaded into ${labelMap[destTab] || destTab}.`);
   };
 

@@ -75,20 +75,23 @@ def _slot_sha256(item: Dict[str, Any]) -> str:
     return hashlib.sha256(f"{item.get('title', '')}\n{item.get('prompt', '')}".encode("utf-8")).hexdigest()
 
 
-def _is_user_edited(item: Dict[str, Any]) -> bool:
-    # Files written before defaults_rev carry no "edited" flag; a slot that is not one of
-    # the old shipped defaults was customised by the user.
-    return bool(item.get("edited")) or _slot_sha256(item) not in _LEGACY_DEFAULT_SHA256
+def _is_user_edited(item: Dict[str, Any], *, rev: int = 1) -> bool:
+    # Files written at rev 1 (before defaults_rev existed) carry no "edited" flag; a rev-1
+    # slot that is not one of the old shipped defaults was customised by the user.
+    # From rev 2 onward every user edit sets "edited": True explicitly.
+    if item.get("edited"):
+        return True
+    return rev < 2 and _slot_sha256(item) not in _LEGACY_DEFAULT_SHA256
 
 
 def _reseed_unedited(
-    raw: Any, defaults: List[Dict[str, Any]]
+    raw: Any, defaults: List[Dict[str, Any]], *, rev: int = 1
 ) -> List[Dict[str, Any]]:
     """Keep slots the user customised (flagged as edited); replace every other slot with the new defaults."""
     kept = []
     if isinstance(raw, list):
         for item in raw:
-            if isinstance(item, dict) and _is_user_edited(item):
+            if isinstance(item, dict) and _is_user_edited(item, rev=rev):
                 kept.append({**item, "edited": True})
     return _normalize_slot_list(kept, defaults)
 
@@ -98,7 +101,7 @@ def _migrate(p: Path, raw: Dict[str, Any], rev: Any) -> Dict[str, List[Dict[str,
     if not backup.exists():  # the first backup is the only pre-upgrade copy; never overwrite it
         shutil.copy2(p, backup)
     data = {
-        "edit_slots": _reseed_unedited(raw.get("edit_slots"), DEFAULT_EDIT_SLOTS),
+        "edit_slots": _reseed_unedited(raw.get("edit_slots"), DEFAULT_EDIT_SLOTS, rev=int(rev)),
     }
     save_prompts_payload(data)
     return data

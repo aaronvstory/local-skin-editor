@@ -52,6 +52,7 @@ def test_saved_slot_is_marked_edited_and_survives_next_reseed(store: Path):
 
     data = ps.load_prompts()
 
+    assert "edited" not in data["edit_slots"][0]
     assert data["edit_slots"][2]["prompt"] == "custom"
     assert data["edit_slots"][2]["edited"] is True
 
@@ -170,6 +171,33 @@ def test_mps_readout_failure_never_changes_backend():
 
     assert _mps_used_mib(_Boom) == 0
     assert _mps_used_mib(_Ok) == 3072
+
+
+def test_rev2_to_rev3_writes_new_backup_and_drops_portrait_slots(store: Path):
+    bak1 = store.parent / f"{ps._PROMPTS_FILE}.bak-rev1"
+    bak1.write_text("REV1_BACKUP", encoding="utf-8")
+    rev2 = {
+        "defaults_rev": 2,
+        "portrait_slots": [{"slot": 1, "title": "My Portrait", "prompt": "keep in backup", "edited": True}],
+        "edit_slots": [
+            {"slot": 1, "title": "Stale Rev2 Default", "prompt": "unedited rev2 text"},
+            {"slot": 2, "title": "Custom Edit", "prompt": "my v1.4.3 edit", "edited": True},
+        ],
+    }
+    store.write_text(json.dumps(rev2), encoding="utf-8")
+
+    data = ps.load_prompts()
+
+    assert "portrait_slots" not in data
+    assert data["edit_slots"][0]["prompt"] == ps.DEFAULT_EDIT_SLOTS[0]["prompt"]
+    assert "edited" not in data["edit_slots"][0]
+    assert data["edit_slots"][1]["prompt"] == "my v1.4.3 edit"
+    assert data["edit_slots"][1]["edited"] is True
+    assert len(data["edit_slots"]) == 10
+    assert bak1.read_text(encoding="utf-8") == "REV1_BACKUP"
+    bak2 = store.parent / f"{ps._PROMPTS_FILE}.bak-rev2"
+    assert bak2.is_file()
+    assert json.loads(bak2.read_text(encoding="utf-8"))["portrait_slots"][0]["prompt"] == "keep in backup"
 
 
 def test_newer_rev_file_is_not_downgrade_reseeded(store: Path):
