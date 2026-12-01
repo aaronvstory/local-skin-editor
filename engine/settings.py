@@ -38,6 +38,8 @@ def configure_hf_env() -> Path:
     os.environ.setdefault("HF_HOME", str(hf_home))
     os.environ.setdefault("HUGGINGFACE_HUB_CACHE", str(hf_hub))
     os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
+    os.environ.setdefault("HF_HUB_ENABLE_HF_TRANSFER", "1")
+    os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "120")
     tok_file = hf_home / "token"
     if tok_file.is_file() and not os.environ.get("HF_TOKEN"):
         tok = tok_file.read_text(encoding="utf-8").strip()

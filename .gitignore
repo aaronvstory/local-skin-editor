@@ -25,6 +25,13 @@ bakeoff/out/
 bakeoff/results/
 bakeoff/*.html
 bakeoff/samples_out/
+bakeoff/selfie_bench_out/
+bakeoff/v2_outputs/
+bakeoff/run_v2_research_bakeoff.py
+bakeoff/v2_monitor_server.py
+dist-friend/
+loras/
+studio_prompts.json
 enhancor-samples/
 share/
 *.zip

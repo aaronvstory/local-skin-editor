@@ -1,8 +1,11 @@
 import React, { useState } from "react";
 import { Camera, Dices, ImagePlus, Loader2, Sparkles, Upload, X } from "lucide-react";
 import CompareCanvas from "./CompareCanvas.jsx";
+import GenerationOverlay from "./GenerationOverlay.jsx";
 import HandoffBar from "./HandoffBar.jsx";
 import PromptSlotPanel from "./PromptSlotPanel.jsx";
+import ResearchControls from "./ResearchControls.jsx";
+import ResizableInspector from "./ResizableInspector.jsx";
 
 export default function PortraitWorkspace({
   refInput,
@@ -40,11 +43,33 @@ export default function PortraitWorkspace({
   onSelectHistory,
   onRun,
   onSendImage,
+  inspectorWidth,
+  onChangeInspectorWidth,
+  models,
+  selectedModel,
+  onSelectModel,
+  onOpenCatalog,
+  loras,
+  loraId,
+  onChangeLoraId,
+  loraScale,
+  onChangeLoraScale,
+  onImportLora,
+  sigmaLieEnabled,
+  onToggleSigmaLie,
+  sigmaLieFactor,
+  onChangeSigmaLieFactor,
 }) {
   const [dragging, setDragging] = useState(false);
 
   const stageImage = result?.full_uri || refInput?.uri || null;
   const stageName = result ? `portrait_${result.job_id}.png` : refInput?.name || "portrait.png";
+  const curModelSpec = (models || []).find((m) => m.key === selectedModel);
+  const maxSteps = curModelSpec?.steps > 8 ? 32 : 8;
+  const genBadges = [
+    ...(sigmaLieEnabled && curModelSpec?.supports_sigma_lie !== false ? ["Sigma-Lie"] : []),
+    ...(loraId ? ["LoRA"] : []),
+  ];
 
   return (
     <div className="flex flex-1 min-h-0 overflow-hidden">
@@ -90,6 +115,13 @@ export default function PortraitWorkspace({
           dragging ? "ring-2 ring-inset ring-[#dfa958]/70" : ""
         }`}
       >
+        <GenerationOverlay
+          active={running}
+          mode="portrait"
+          progress={progress}
+          modelLabel={curModelSpec?.label || "FLUX.2 klein 4B"}
+          badges={genBadges}
+        />
         {result && result.ref_uri ? (
           <CompareCanvas
             leftSrc={result.ref_uri}
@@ -237,8 +269,8 @@ export default function PortraitWorkspace({
         )}
       </section>
 
-      {/* Right Precision Inspector */}
-      <aside className="flex w-[324px] shrink-0 flex-col border-l border-white/[0.08] bg-[#121211]">
+      {/* Right Precision Inspector (Draggable Width) */}
+      <ResizableInspector width={inspectorWidth} onChangeWidth={onChangeInspectorWidth}>
         <div className="studio-scroll flex-1 overflow-y-auto divide-y divide-white/[0.07]">
           {/* Reference Photo Strip */}
           <div className="p-4">
@@ -352,6 +384,31 @@ export default function PortraitWorkspace({
             </div>
           </div>
 
+          {/* Model Engine, Sigma-Lie & LoRA */}
+          <ResearchControls
+            mode="portrait"
+            models={models}
+            selectedModel={selectedModel}
+            onSelectModel={onSelectModel}
+            onOpenCatalog={onOpenCatalog}
+            loras={loras}
+            loraId={loraId}
+            onChangeLoraId={onChangeLoraId}
+            loraScale={loraScale}
+            onChangeLoraScale={onChangeLoraScale}
+            onImportLora={onImportLora}
+            sigmaLieEnabled={sigmaLieEnabled}
+            onToggleSigmaLie={onToggleSigmaLie}
+            sigmaLieFactor={sigmaLieFactor}
+            onChangeSigmaLieFactor={onChangeSigmaLieFactor}
+            idGuidanceEnabled={false}
+            onToggleIdGuidance={() => {}}
+            idGuidanceStrength={0}
+            onChangeIdGuidanceStrength={() => {}}
+            idGuidanceEnd={0.75}
+            onChangeIdGuidanceEnd={() => {}}
+          />
+
           {/* Steps & Seed */}
           <div className="flex flex-col gap-3 p-4">
             <div>
@@ -362,15 +419,19 @@ export default function PortraitWorkspace({
               <input
                 type="range"
                 min="2"
-                max="8"
+                max={maxSteps}
                 step="1"
-                value={steps}
+                value={Math.min(maxSteps, steps)}
                 onChange={(e) => onChangeSteps(Number(e.target.value))}
-                style={{ "--pct": `${((steps - 2) / 6) * 100}%` }}
+                style={{ "--pct": `${((Math.min(maxSteps, steps) - 2) / Math.max(1, maxSteps - 2)) * 100}%` }}
                 className="studio-slider"
               />
               <div className="mt-1 text-[10.5px] text-[#6b675f]">
-                4 steps is FLUX.2 klein optimal (~9s on RTX 4090)
+                {curModelSpec?.steps === 24
+                  ? "24 steps recommended for undistilled Base"
+                  : curModelSpec?.steps === 8
+                    ? "Qwen-Image-2.1-Turbo uses its 8-step schedule"
+                    : "4 steps is FLUX.2 klein optimal (~9s on RTX 4090)"}
               </div>
             </div>
 
@@ -435,7 +496,7 @@ export default function PortraitWorkspace({
             )}
           </button>
         </div>
-      </aside>
+      </ResizableInspector>
     </div>
   );
 }

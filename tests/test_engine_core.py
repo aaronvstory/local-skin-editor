@@ -11,6 +11,7 @@ from engine.expand_pipeline import (
     compute_expand_padding,
     seamless_paste_original,
 )
+from engine.guidance import compute_sigma_lie_scale, sigma_lie_context
 from engine.prompts_store import resolve_wildcards
 from engine.registry import (
     BaseSkinEngine,
@@ -75,7 +76,7 @@ def test_fastapi_health_models_and_pna_cors():
     assert r.status_code == 200
     body = r.json()
     assert body["status"] == "ok"
-    assert body["version"].startswith("1.3.")
+    assert body["version"].startswith("1.4.")
     assert body["loaded_engine"] is None  # Zero preload on startup!
     assert len(body["classes"]) == 19
 
@@ -169,3 +170,54 @@ def test_fit_work_dims_and_portrait_edit_validation():
 
     empty_prompt = client.post("/v1/edit", json={"image_b64": "data:image/png;base64,AA==", "prompt": "   "})
     assert empty_prompt.status_code == 400
+
+
+def test_sigma_lie_scale_and_forward_hook():
+    import torch
+
+    # Outside [0.20, 0.80] progress -> scale == 1.0
+    assert compute_sigma_lie_scale(0.95, factor=-0.05) == 1.0  # progress=0.05
+    assert compute_sigma_lie_scale(0.10, factor=-0.05) == 1.0  # progress=0.90
+    # Inside mid-schedule -> 0.95
+    assert abs(compute_sigma_lie_scale(0.50, factor=-0.05) - 0.95) < 1e-6
+
+    seen = []
+
+    class _DummyMod(torch.nn.Module):
+        def forward(self, x, timestep=None):
+            seen.append(float(timestep.item()))
+            return x
+
+    mod = _DummyMod()
+    with sigma_lie_context(mod, enabled=True, factor=-0.06, start_pct=0.20, end_pct=0.80) as st:
+        mod(torch.zeros(1), timestep=torch.tensor([0.95]))
+        mod(torch.zeros(1), timestep=torch.tensor([0.50]))
+        mod(torch.zeros(1), timestep=torch.tensor([0.10]))
+    # After context exit, hook is removed cleanly
+    mod(torch.zeros(1), timestep=torch.tensor([0.50]))
+
+    assert st["calls"] == 3 and st["modified"] == 1
+    assert abs(seen[0] - 0.95) < 1e-5
+    assert abs(seen[1] - 0.47) < 1e-5
+    assert abs(seen[2] - 0.10) < 1e-5
+    assert abs(seen[3] - 0.50) < 1e-5
+
+
+def test_v14_models_and_loras_api(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCAL_SKIN_HOME", str(tmp_path))
+    client = TestClient(app)
+
+    m = client.get("/v1/models").json()
+    keys = {row["key"] for row in m["models"]}
+    assert {"flux2_klein", "flux2_klein_base", "flux2_klein_9b", "qwen_image_21_turbo"}.issubset(keys)
+
+    lr = client.get("/v1/loras")
+    assert lr.status_code == 200
+    assert len(lr.json()["loras"]) >= 2
+
+    fake_lora = tmp_path / "my_skin_lora.safetensors"
+    fake_lora.write_bytes(b"FAKE_LORA_BYTES")
+    imp = client.post("/v1/loras/import", json={"path": str(fake_lora)})
+    assert imp.status_code == 200
+    assert imp.json()["lora"]["id"] == "local:my_skin_lora.safetensors"
+    assert any(x["id"] == "local:my_skin_lora.safetensors" for x in imp.json()["loras"])

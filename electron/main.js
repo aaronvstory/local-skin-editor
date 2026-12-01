@@ -127,6 +127,148 @@ ipcMain.handle("updater:state", () => updateState);
 ipcMain.handle("updater:check", () => runUpdateCheck());
 ipcMain.handle("updater:apply", () => runApplyUpdate());
 
+function mimeForExt(filePath) {
+  const ext = path.extname(filePath || "").toLowerCase();
+  if (ext === ".jpg" || ext === ".jpeg") return "image/jpeg";
+  if (ext === ".webp") return "image/webp";
+  if (ext === ".bmp") return "image/bmp";
+  return "image/png";
+}
+
+function decodeDataUriToBuffer(dataUri) {
+  const s = String(dataUri || "");
+  const comma = s.indexOf(",");
+  const b64 = comma >= 0 ? s.slice(comma + 1) : s;
+  return Buffer.from(b64, "base64");
+}
+
+function uniqueOutputPath(dir, filename) {
+  const cleanName = String(filename || "output.png").replace(/[<>:"/\\|?*\x00-\x1f]/g, "_");
+  const ext = path.extname(cleanName) || ".png";
+  const stem = path.basename(cleanName, ext);
+  let cand = path.join(dir, `${stem}${ext}`);
+  if (!fs.existsSync(cand)) return cand;
+  for (let i = 1; i <= 999; i++) {
+    const suffix = String(i).padStart(3, "0");
+    cand = path.join(dir, `${stem}_${suffix}${ext}`);
+    if (!fs.existsSync(cand)) return cand;
+  }
+  return path.join(dir, `${stem}_${Date.now()}${ext}`);
+}
+
+ipcMain.handle("fs:open-images", async (_ev, opts = {}) => {
+  const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+  const props = ["openFile"];
+  if (opts.multiple) props.push("multiSelections");
+  const res = await dialog.showOpenDialog(win, {
+    title: opts.multiple ? "Add Photos to Studio Strip" : "Open Portrait Image",
+    properties: props,
+    filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp", "bmp"] }],
+  });
+  if (res.canceled || !res.filePaths?.length) return { canceled: true, files: [] };
+  const files = [];
+  for (const fp of res.filePaths) {
+    try {
+      const buf = fs.readFileSync(fp);
+      const mime = mimeForExt(fp);
+      files.push({
+        name: path.basename(fp),
+        path: fp,
+        uri: `data:${mime};base64,${buf.toString("base64")}`,
+      });
+    } catch {
+      // skip unreadable file
+    }
+  }
+  return { canceled: false, files };
+});
+
+ipcMain.handle("fs:pick-folder", async (_ev, opts = {}) => {
+  const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+  const def = opts.defaultPath && fs.existsSync(opts.defaultPath) ? opts.defaultPath : app.getPath("pictures");
+  const res = await dialog.showOpenDialog(win, {
+    title: "Choose Save Folder",
+    defaultPath: def,
+    properties: ["openDirectory", "createDirectory"],
+  });
+  if (res.canceled || !res.filePaths?.length) return { canceled: true, folder: "" };
+  return { canceled: false, folder: res.filePaths[0] };
+});
+
+ipcMain.handle("fs:save-image", async (_ev, payload = {}) => {
+  try {
+    const { dataUri, sourcePath, folderPath, filename } = payload;
+    if (!dataUri) return { ok: false, error: "No image data to save." };
+    let targetDir = "";
+    if (folderPath && fs.existsSync(folderPath)) {
+      targetDir = folderPath;
+    } else if (sourcePath) {
+      const parent = path.dirname(sourcePath);
+      if (fs.existsSync(parent)) targetDir = parent;
+    }
+    if (!targetDir) {
+      const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+      const pick = await dialog.showSaveDialog(win, {
+        title: "Save Output Image",
+        defaultPath: path.join(app.getPath("pictures"), filename || "local_skin_output.png"),
+        filters: [
+          { name: "PNG Image", extensions: ["png"] },
+          { name: "JPEG Image", extensions: ["jpg", "jpeg"] },
+        ],
+      });
+      if (pick.canceled || !pick.filePath) return { ok: false, canceled: true };
+      fs.writeFileSync(pick.filePath, decodeDataUriToBuffer(dataUri));
+      return { ok: true, savedPath: pick.filePath, folder: path.dirname(pick.filePath) };
+    }
+    const outPath = uniqueOutputPath(targetDir, filename || "local_skin_output.png");
+    fs.writeFileSync(outPath, decodeDataUriToBuffer(dataUri));
+    return { ok: true, savedPath: outPath, folder: targetDir };
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err) };
+  }
+});
+
+ipcMain.handle("fs:save-as", async (_ev, payload = {}) => {
+  try {
+    const { dataUri, defaultDir, sourcePath, filename } = payload;
+    if (!dataUri) return { ok: false, error: "No image data to save." };
+    const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+    let baseDir = app.getPath("pictures");
+    if (defaultDir && fs.existsSync(defaultDir)) baseDir = defaultDir;
+    else if (sourcePath && fs.existsSync(path.dirname(sourcePath))) baseDir = path.dirname(sourcePath);
+    const pick = await dialog.showSaveDialog(win, {
+      title: "Save Image To Folder",
+      defaultPath: path.join(baseDir, filename || "local_skin_output.png"),
+      filters: [
+        { name: "PNG Image", extensions: ["png"] },
+        { name: "JPEG Image", extensions: ["jpg", "jpeg"] },
+      ],
+    });
+    if (pick.canceled || !pick.filePath) return { ok: false, canceled: true };
+    fs.writeFileSync(pick.filePath, decodeDataUriToBuffer(dataUri));
+    return { ok: true, savedPath: pick.filePath, folder: path.dirname(pick.filePath) };
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err) };
+  }
+});
+
+ipcMain.handle("fs:reveal-file", (_ev, filePath) => {
+  if (!filePath || !fs.existsSync(filePath)) return false;
+  shell.showItemInFolder(filePath);
+  return true;
+});
+
+ipcMain.handle("fs:pick-lora", async () => {
+  const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+  const res = await dialog.showOpenDialog(win, {
+    title: "Select Local LoRA (.safetensors)",
+    properties: ["openFile"],
+    filters: [{ name: "Safetensors LoRA", extensions: ["safetensors"] }],
+  });
+  if (res.canceled || !res.filePaths?.length) return { canceled: true, path: "" };
+  return { canceled: false, path: res.filePaths[0] };
+});
+
 function candidateRoots() {
   const roots = [];
   if (process.env.LOCAL_SKIN_EDITOR_DIR) {

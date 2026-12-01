@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fnmatch
 import hashlib
 import threading
 import time
@@ -110,29 +111,31 @@ class ModelDownloadManager:
             # Always ensure 53 MB BiSeNet parser is present on first download.
             ensure_bisenet_weights()
 
-            targets: List[tuple[str, Optional[str]]] = []
+            targets: List[tuple[str, Optional[str], List[str]]] = []
             spec = get_model_spec(model_key)
             assert spec is not None
             if spec.parent_key:
                 parent = get_model_spec(spec.parent_key)
                 if parent and not is_repo_installed(parent.repo_id):
-                    targets.append((parent.repo_id, parent.filename))
-            targets.append((spec.repo_id, spec.filename))
+                    targets.append((parent.repo_id, parent.filename, list(parent.ignore_patterns)))
+            targets.append((spec.repo_id, spec.filename, list(spec.ignore_patterns)))
             if include_expand_lora and model_key == "flux2_klein":
                 lora_sp = get_model_spec("flux2_klein_outpaint")
                 if lora_sp and not is_repo_installed(lora_sp.repo_id, filename=lora_sp.filename, min_bytes=10_000_000):
-                    targets.append((lora_sp.repo_id, lora_sp.filename))
+                    targets.append((lora_sp.repo_id, lora_sp.filename, []))
 
             api = HfApi()
             file_jobs: List[tuple[str, str, int]] = []
             total_bytes = 0
-            for repo_id, only_file in targets:
+            for repo_id, only_file, ignores in targets:
                 info = api.model_info(repo_id, files_metadata=True)
                 for sib in info.siblings or []:
                     fn = sib.rfilename
                     if only_file and fn != only_file:
                         continue
                     if not only_file and (fn.startswith(".") or fn.endswith(".md")):
+                        continue
+                    if ignores and any(fnmatch.fnmatch(fn, pat) for pat in ignores):
                         continue
                     sz = int(sib.size or 0)
                     file_jobs.append((repo_id, fn, sz))
@@ -146,7 +149,7 @@ class ModelDownloadManager:
 
             # Background byte-rate sampler so UI progress moves smoothly on multi-GB shards.
             stop_sampler = threading.Event()
-            repo_ids = list(dict.fromkeys(r for r, _ in targets))
+            repo_ids = list(dict.fromkeys(r for r, _, _ in targets))
             t_prev = time.perf_counter()
             b_prev = sum(repo_cached_bytes(r) for r in repo_ids)
 

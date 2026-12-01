@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require("electron");
+const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 contextBridge.exposeInMainWorld("localSkinDesktop", {
   engineUrl: process.env.LOCAL_SKIN_ENGINE_URL || "http://127.0.0.1:8742",
@@ -8,6 +8,23 @@ contextBridge.exposeInMainWorld("localSkinDesktop", {
   build: Number(process.env.LOCAL_SKIN_APP_BUILD || 0) || 0,
   sha: process.env.LOCAL_SKIN_APP_SHA || "",
   installKind: process.env.LOCAL_SKIN_INSTALL_KIND || "",
+  getPathForFile: (file) => {
+    try {
+      if (!file) return "";
+      if (webUtils && typeof webUtils.getPathForFile === "function") {
+        return webUtils.getPathForFile(file) || "";
+      }
+      return typeof file.path === "string" ? file.path : "";
+    } catch {
+      return "";
+    }
+  },
+  openImageFiles: (opts) => ipcRenderer.invoke("fs:open-images", opts || {}),
+  pickSaveFolder: (defaultPath) => ipcRenderer.invoke("fs:pick-folder", { defaultPath: defaultPath || "" }),
+  saveImageBesideSource: (payload) => ipcRenderer.invoke("fs:save-image", payload || {}),
+  saveImageDialog: (payload) => ipcRenderer.invoke("fs:save-as", payload || {}),
+  revealFile: (filePath) => ipcRenderer.invoke("fs:reveal-file", filePath || ""),
+  pickLoraFile: () => ipcRenderer.invoke("fs:pick-lora"),
   getUpdateState: () => ipcRenderer.invoke("updater:state"),
   checkForUpdates: () => ipcRenderer.invoke("updater:check"),
   applyUpdate: () => ipcRenderer.invoke("updater:apply"),

@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Download,
   Expand,
+  FolderOpen,
   HardDrive,
   ImagePlus,
   Keyboard,
@@ -15,6 +16,7 @@ import {
   Plus,
   Power,
   RefreshCw,
+  Save,
   Shield,
   Sliders,
   Sparkles,
@@ -25,8 +27,14 @@ import {
 import { apiGet, apiPost, defaultBaseUrl, openEngineWs } from "./api.js";
 import CompareCanvas from "./components/CompareCanvas.jsx";
 import EditWorkspace from "./components/EditWorkspace.jsx";
+import GalleryCompareModal from "./components/GalleryCompareModal.jsx";
+import GenerationOverlay from "./components/GenerationOverlay.jsx";
 import HandoffBar from "./components/HandoffBar.jsx";
+import PhotoStrip from "./components/PhotoStrip.jsx";
 import PortraitWorkspace from "./components/PortraitWorkspace.jsx";
+import ResearchControls from "./components/ResearchControls.jsx";
+import ResizableInspector from "./components/ResizableInspector.jsx";
+import { buildTaggedFilename, dirnameFromPath, shortEngineTag, shortFolderLabel } from "./utils/saveHelpers.js";
 
 function fmtEta(sec) {
   if (sec == null || !Number.isFinite(sec)) return "";
@@ -78,16 +86,61 @@ export default function App() {
   const [connected, setConnected] = useState(false);
   const [health, setHealth] = useState(null);
   const [models, setModels] = useState([]);
+  const [loras, setLoras] = useState([]);
   const [download, setDownload] = useState({ state: "idle", pct: 0 });
   const [progress, setProgress] = useState({ stage: "", pct: 0, detail: "" });
   const [errorMsg, setErrorMsg] = useState("");
   const [statusNotice, setStatusNotice] = useState("");
+  const [lastSavedPath, setLastSavedPath] = useState("");
+
+  // Draggable right inspector width (persisted across restarts)
+  const [inspectorWidth, setInspectorWidth] = useState(() => {
+    try {
+      const v = Number(localStorage.getItem("lse_inspector_width"));
+      return v >= 280 && v <= 560 ? v : 340;
+    } catch {
+      return 340;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem("lse_inspector_width", String(inspectorWidth));
+    } catch {
+      // ignore storage errors
+    }
+  }, [inspectorWidth]);
+
+  // Persistent bottom Studio Photo Strip + Any-2 Gallery Compare + Auto-save beside source
+  const [gallery, setGallery] = useState([]);
+  const [stripCollapsed, setStripCollapsed] = useState(false);
+  const [compareMode, setCompareMode] = useState(false);
+  const [compareIds, setCompareIds] = useState([]);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [autoSaveBeside, setAutoSaveBeside] = useState(() => {
+    try {
+      return localStorage.getItem("lse_autosave_beside") === "1";
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem("lse_autosave_beside", autoSaveBeside ? "1" : "0");
+    } catch {
+      // ignore
+    }
+  }, [autoSaveBeside]);
 
   // Shared active photo reference so users can move one photo across all 4 modes effortlessly
   const [activePhoto, setActivePhoto] = useState(null);
 
-  // Portrait Gen state (FLUX.2 klein 4B)
+  // Portrait Gen state
   const [portInput, setPortInput] = useState(null);
+  const [portModel, setPortModel] = useState("flux2_klein");
+  const [portSigmaLie, setPortSigmaLie] = useState(false);
+  const [portSigmaFactor, setPortSigmaFactor] = useState(-0.04);
+  const [portLoraId, setPortLoraId] = useState("");
+  const [portLoraScale, setPortLoraScale] = useState(0.75);
   const [portSlots, setPortSlots] = useState([]);
   const [portSlotNum, setPortSlotNum] = useState(1);
   const [portTitle, setPortTitle] = useState("");
@@ -102,8 +155,16 @@ export default function App() {
   const [portResult, setPortResult] = useState(null);
   const [portHistory, setPortHistory] = useState([]);
 
-  // AI Edit state (FLUX.2 klein 4B)
+  // AI Edit state
   const [editInput, setEditInput] = useState(null);
+  const [editModel, setEditModel] = useState("flux2_klein");
+  const [editSigmaLie, setEditSigmaLie] = useState(true);
+  const [editSigmaFactor, setEditSigmaFactor] = useState(-0.04);
+  const [editIdLock, setEditIdLock] = useState(false);
+  const [editIdStrength, setEditIdStrength] = useState(0.20);
+  const [editIdEnd, setEditIdEnd] = useState(0.75);
+  const [editLoraId, setEditLoraId] = useState("");
+  const [editLoraScale, setEditLoraScale] = useState(0.75);
   const [editRef2, setEditRef2] = useState(null);
   const [editSlots, setEditSlots] = useState([]);
   const [editSlotNum, setEditSlotNum] = useState(1);
@@ -118,9 +179,16 @@ export default function App() {
   const [editResult, setEditResult] = useState(null);
   const [editHistory, setEditHistory] = useState([]);
 
-  // Retouch state
+  // Retouch state (Sigma-Lie + Late-Release ID Guidance defaulted ON per v1.4 research)
   const [skinInput, setSkinInput] = useState(null);
   const [skinModel, setSkinModel] = useState("flux2_klein");
+  const [skinSigmaLie, setSkinSigmaLie] = useState(true);
+  const [skinSigmaFactor, setSkinSigmaFactor] = useState(-0.05);
+  const [skinIdLock, setSkinIdLock] = useState(true);
+  const [skinIdStrength, setSkinIdStrength] = useState(0.25);
+  const [skinIdEnd, setSkinIdEnd] = useState(0.75);
+  const [skinLoraId, setSkinLoraId] = useState("");
+  const [skinLoraScale, setSkinLoraScale] = useState(0.75);
   const [skinMode, setSkinMode] = useState("standard");
   const [realism, setRealism] = useState(1.3);
   const [texture, setTexture] = useState(0.37);
@@ -155,7 +223,7 @@ export default function App() {
   const desktop = typeof window !== "undefined" ? window.localSkinDesktop : null;
   const [appUpdate, setAppUpdate] = useState(() => ({
     state: "idle",
-    currentVersion: desktop?.version || "1.3.0",
+    currentVersion: desktop?.version || "1.4.0",
     build: desktop?.build || 0,
     sha: desktop?.sha || "",
     installKind: desktop?.installKind || (desktop ? "desktop" : "browser"),
@@ -172,6 +240,7 @@ export default function App() {
   const editRef2FileRef = useRef(null);
   const skinFileRef = useRef(null);
   const expFileRef = useRef(null);
+  const stripFileRef = useRef(null);
   const promptsLoadedRef = useRef(false);
 
   const defaultLockedKeys = useMemo(() => {
@@ -215,6 +284,7 @@ export default function App() {
       const [h, m, p] = await Promise.all(reqs);
       setHealth(h);
       setModels(m.models || []);
+      if (m.loras) setLoras(m.loras);
       setDownload(m.download || { state: "idle", pct: 0 });
       setConnected(true);
       if (p) applyPromptsPayload(p);
@@ -230,7 +300,10 @@ export default function App() {
 
   useEffect(() => {
     if (!statusNotice) return;
-    const t = setTimeout(() => setStatusNotice(""), 3500);
+    const t = setTimeout(() => {
+      setStatusNotice("");
+      setLastSavedPath("");
+    }, 6500);
     return () => clearTimeout(t);
   }, [statusNotice]);
 
@@ -341,20 +414,89 @@ export default function App() {
         else if (tab === "edit") runEditGenerate();
         else if (tab === "expand") runExpandGenerate();
         else if (tab === "skin") runSkinGenerate();
-      } else if (e.key === "Escape" && shortcutsOpen) {
-        setShortcutsOpen(false);
+      } else if (e.key === "Escape") {
+        if (compareOpen) setCompareOpen(false);
+        else if (shortcutsOpen) setShortcutsOpen(false);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  const pushGalleryItem = (item) => {
+    if (!item?.uri) return;
+    const id = item.id || `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    setGallery((prev) => {
+      const dedup = prev.filter((x) => !(x.uri === item.uri && x.kind === item.kind));
+      return [{ ...item, id }, ...dedup].slice(0, 48);
+    });
+  };
+
+  const savePhotoSmart = async (
+    { uri, filename, sourcePath },
+    { askFolder = false, silentNotice = false } = {}
+  ) => {
+    if (!uri) return;
+    const desk = typeof window !== "undefined" ? window.localSkinDesktop : null;
+    if (desk?.saveImageBesideSource && desk?.saveImageDialog) {
+      const res = askFolder
+        ? await desk.saveImageDialog({
+            dataUri: uri,
+            sourcePath: sourcePath || "",
+            filename: filename || "local_skin_output.png",
+          })
+        : await desk.saveImageBesideSource({
+            dataUri: uri,
+            sourcePath: sourcePath || "",
+            filename: filename || "local_skin_output.png",
+          });
+      if (res?.ok && res.savedPath) {
+        setLastSavedPath(res.savedPath);
+        if (!silentNotice) {
+          const base = res.savedPath.split(/[\\/]/).pop();
+          const dirLbl = shortFolderLabel(res.folder || dirnameFromPath(res.savedPath));
+          setStatusNotice(`Saved ${base} in ${dirLbl}`);
+        }
+      } else if (res?.error) {
+        setErrorMsg(res.error);
+      }
+      return;
+    }
+    triggerDownload(uri, filename || "local_skin_output.png");
+    if (!silentNotice) setStatusNotice(`Downloaded ${filename || "local_skin_output.png"}.`);
+  };
+
+  const handleImportLora = async () => {
+    const desk = typeof window !== "undefined" ? window.localSkinDesktop : null;
+    if (!desk?.pickLoraFile) {
+      setErrorMsg("Local LoRA import requires the Electron desktop app.");
+      return;
+    }
+    const pick = await desk.pickLoraFile();
+    if (!pick || pick.canceled || !pick.path) return;
+    setErrorMsg("");
+    try {
+      const res = await apiPost(baseUrl, "/v1/loras/import", { path: pick.path });
+      setLoras(res.loras || []);
+      const newId = res.lora?.id || "";
+      if (newId) {
+        if (tab === "portrait") setPortLoraId(newId);
+        else if (tab === "edit") setEditLoraId(newId);
+        else if (tab === "skin") setSkinLoraId(newId);
+      }
+      setStatusNotice(`Imported LoRA: ${res.lora?.label || "local .safetensors"}`);
+    } catch (e) {
+      setErrorMsg(e.message);
+    }
+  };
+
   const loadDemoPortrait = async (targetTab) => {
     setErrorMsg("");
     try {
       const res = await apiGet(baseUrl, "/v1/demo-portrait");
-      const payload = { name: res.name || "demo_portrait.jpg", uri: res.uri };
+      const payload = { name: res.name || "demo_portrait.jpg", uri: res.uri, path: "" };
       setInputForTab(targetTab, payload);
+      pushGalleryItem({ kind: "source", name: payload.name, label: payload.name, uri: payload.uri, sourcePath: "" });
     } catch (e) {
       setErrorMsg(e.message);
     }
@@ -362,17 +504,112 @@ export default function App() {
 
   const readFileInto = (file, setter) => {
     if (!file) return;
+    const desk = typeof window !== "undefined" ? window.localSkinDesktop : null;
+    const osPath = desk?.getPathForFile ? desk.getPathForFile(file) : "";
     const reader = new FileReader();
     reader.onload = (ev) => {
-      const payload = { name: file.name, uri: ev.target.result };
+      const payload = { name: file.name, uri: ev.target.result, path: osPath };
       setActivePhoto(payload);
+      pushGalleryItem({
+        kind: "source",
+        name: file.name,
+        label: file.name,
+        uri: ev.target.result,
+        sourcePath: osPath,
+      });
       setter(payload);
     };
     reader.readAsDataURL(file);
   };
 
+  const readFilesIntoStrip = (files) => {
+    const list = Array.from(files || []).filter((f) => f && f.type?.startsWith("image/"));
+    if (!list.length) return;
+    const desk = typeof window !== "undefined" ? window.localSkinDesktop : null;
+    list.forEach((file, idx) => {
+      const osPath = desk?.getPathForFile ? desk.getPathForFile(file) : "";
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        const payload = { name: file.name, uri: ev.target.result, path: osPath };
+        pushGalleryItem({
+          kind: "source",
+          name: file.name,
+          label: file.name,
+          uri: ev.target.result,
+          sourcePath: osPath,
+        });
+        if (idx === 0) {
+          setActivePhoto(payload);
+          const curEmpty =
+            (tab === "portrait" && !portInput) ||
+            (tab === "edit" && !editInput) ||
+            (tab === "expand" && !expInput) ||
+            (tab === "skin" && !skinInput);
+          if (curEmpty) setInputForTab(tab, payload);
+        }
+      };
+      reader.readAsDataURL(file);
+    });
+  };
+
+  const pickImageForTab = async (targetTab) => {
+    const desk = typeof window !== "undefined" ? window.localSkinDesktop : null;
+    if (desk?.openImageFiles) {
+      const res = await desk.openImageFiles({ multiple: false });
+      const first = res?.files?.[0];
+      if (!first) return;
+      const payload = { name: first.name, uri: first.uri, path: first.path || "" };
+      pushGalleryItem({
+        kind: "source",
+        name: first.name,
+        label: first.name,
+        uri: first.uri,
+        sourcePath: first.path || "",
+      });
+      setInputForTab(targetTab, payload);
+      return;
+    }
+    if (targetTab === "portrait") portFileRef.current?.click();
+    else if (targetTab === "edit") editFileRef.current?.click();
+    else if (targetTab === "expand") expFileRef.current?.click();
+    else skinFileRef.current?.click();
+  };
+
+  const addPhotosToStrip = async () => {
+    const desk = typeof window !== "undefined" ? window.localSkinDesktop : null;
+    if (desk?.openImageFiles) {
+      const res = await desk.openImageFiles({ multiple: true });
+      const files = res?.files || [];
+      files.forEach((f, idx) => {
+        const payload = { name: f.name, uri: f.uri, path: f.path || "" };
+        pushGalleryItem({
+          kind: "source",
+          name: f.name,
+          label: f.name,
+          uri: f.uri,
+          sourcePath: f.path || "",
+        });
+        if (idx === 0) {
+          setActivePhoto(payload);
+          const curEmpty =
+            (tab === "portrait" && !portInput) ||
+            (tab === "edit" && !editInput) ||
+            (tab === "expand" && !expInput) ||
+            (tab === "skin" && !skinInput);
+          if (curEmpty && tab !== "models") setInputForTab(tab, payload);
+        }
+      });
+      return;
+    }
+    stripFileRef.current?.click();
+  };
+
   const skinModels = models.filter((m) => m.role === "skin");
+  const portraitModels = models.filter((m) => m.role === "skin" && m.supports_portrait !== false && m.key !== "realvisxl");
+  const editModels = models.filter((m) => m.role === "skin" && m.supports_edit !== false && m.key !== "realvisxl");
   const selectedModelSpec = models.find((m) => m.key === skinModel);
+  const selectedPortModelSpec = models.find((m) => m.key === portModel);
+  const selectedEditModelSpec = models.find((m) => m.key === editModel);
   const kleinSpec = models.find((m) => m.key === "flux2_klein");
   const expandLoraSpec = models.find((m) => m.key === "flux2_klein_outpaint");
   const isDownloading = download?.state === "downloading";
@@ -495,12 +732,12 @@ export default function App() {
   const runPortraitGenerate = async () => {
     if (!portPrompt.trim() || portRunning) return;
     setErrorMsg("");
-    if (kleinSpec && !kleinSpec.installed) {
-      await triggerModelDownload("flux2_klein");
+    if (selectedPortModelSpec && !selectedPortModelSpec.installed) {
+      await triggerModelDownload(portModel);
       return;
     }
     setPortRunning(true);
-    setProgress({ stage: "preparing", pct: 6, detail: "Preparing FLUX.2 klein portrait generation..." });
+    setProgress({ stage: "preparing", pct: 6, detail: `Preparing ${selectedPortModelSpec?.label || "local"} portrait generation...` });
     try {
       const seedVal = portSeedText.trim() === "" ? -1 : parseInt(portSeedText, 10);
       const res = await apiPost(baseUrl, "/v1/portrait/generate", {
@@ -509,11 +746,40 @@ export default function App() {
         aspect: portAspect,
         steps: portSteps,
         seed: Number.isFinite(seedVal) ? seedVal : -1,
-        engine: "flux2_klein",
+        engine: portModel,
+        sigma_lie_enabled: portSigmaLie,
+        sigma_lie_factor: portSigmaFactor,
+        lora_id: portLoraId || null,
+        lora_scale: portLoraScale,
       });
-      setPortResult(res);
-      setPortHistory((prev) => [res, ...prev].slice(0, 14));
-      setActivePhoto({ name: `portrait_${res.job_id}.png`, uri: res.full_uri });
+      const srcPath = portInput?.path || "";
+      const taggedName = buildTaggedFilename({
+        sourceName: portInput?.name || "portrait",
+        mode: "portrait",
+        engineKey: portModel,
+        aspect: portAspect,
+        sigmaLie: portSigmaLie,
+        loraId: portLoraId,
+        identityCos: res.identity_cos,
+        seed: res.seed,
+      });
+      const enriched = { ...res, sourcePath: srcPath, taggedFilename: taggedName };
+      setPortResult(enriched);
+      setPortHistory((prev) => [enriched, ...prev].slice(0, 14));
+      setActivePhoto({ name: taggedName, uri: res.full_uri, path: srcPath });
+      pushGalleryItem({
+        kind: "portrait",
+        name: taggedName,
+        label: `${shortEngineTag(portModel)} · s${res.seed % 10000}`,
+        uri: res.full_uri,
+        thumbUri: res.preview_uri,
+        sourcePath: srcPath,
+        identityCos: res.identity_cos,
+        filename: taggedName,
+      });
+      if (autoSaveBeside && srcPath) {
+        await savePhotoSmart({ uri: res.full_uri, filename: taggedName, sourcePath: srcPath });
+      }
       refreshState();
     } catch (e) {
       if (String(e.message).startsWith("MODEL_NOT_INSTALLED:")) {
@@ -529,12 +795,12 @@ export default function App() {
   const runEditGenerate = async () => {
     if (!editInput || !editPrompt.trim() || editRunning) return;
     setErrorMsg("");
-    if (kleinSpec && !kleinSpec.installed) {
-      await triggerModelDownload("flux2_klein");
+    if (selectedEditModelSpec && !selectedEditModelSpec.installed) {
+      await triggerModelDownload(editModel);
       return;
     }
     setEditRunning(true);
-    setProgress({ stage: "preparing", pct: 6, detail: "Preparing FLUX.2 klein AI edit..." });
+    setProgress({ stage: "preparing", pct: 6, detail: `Preparing ${selectedEditModelSpec?.label || "local"} AI edit...` });
     try {
       const seedVal = editSeedText.trim() === "" ? -1 : parseInt(editSeedText, 10);
       const res = await apiPost(baseUrl, "/v1/edit", {
@@ -543,11 +809,43 @@ export default function App() {
         prompt: editPrompt,
         steps: editSteps,
         seed: Number.isFinite(seedVal) ? seedVal : -1,
-        engine: "flux2_klein",
+        engine: editModel,
+        sigma_lie_enabled: editSigmaLie,
+        sigma_lie_factor: editSigmaFactor,
+        id_guidance_enabled: editIdLock,
+        id_guidance_strength: editIdStrength,
+        id_guidance_end: editIdEnd,
+        lora_id: editLoraId || null,
+        lora_scale: editLoraScale,
       });
-      setEditResult(res);
-      setEditHistory((prev) => [res, ...prev].slice(0, 14));
-      setActivePhoto({ name: `edit_${res.job_id}.png`, uri: res.full_uri });
+      const srcPath = editInput?.path || "";
+      const taggedName = buildTaggedFilename({
+        sourceName: editInput?.name || "edit",
+        mode: "edit",
+        engineKey: editModel,
+        sigmaLie: editSigmaLie,
+        idGuidance: editIdLock,
+        loraId: editLoraId,
+        identityCos: res.identity_cos,
+        seed: res.seed,
+      });
+      const enriched = { ...res, sourcePath: srcPath, taggedFilename: taggedName };
+      setEditResult(enriched);
+      setEditHistory((prev) => [enriched, ...prev].slice(0, 14));
+      setActivePhoto({ name: taggedName, uri: res.full_uri, path: srcPath });
+      pushGalleryItem({
+        kind: "edit",
+        name: taggedName,
+        label: `Edit · ${shortEngineTag(editModel)}`,
+        uri: res.full_uri,
+        thumbUri: res.preview_uri,
+        sourcePath: srcPath,
+        identityCos: res.identity_cos,
+        filename: taggedName,
+      });
+      if (autoSaveBeside && srcPath) {
+        await savePhotoSmart({ uri: res.full_uri, filename: taggedName, sourcePath: srcPath });
+      }
       refreshState();
     } catch (e) {
       if (String(e.message).startsWith("MODEL_NOT_INSTALLED:")) {
@@ -560,9 +858,9 @@ export default function App() {
     }
   };
 
-  const sendImageToTab = (destTab, uri, name) => {
+  const sendImageToTab = (destTab, uri, name, sourcePath = "") => {
     if (!uri) return;
-    const payload = { name: name || "studio_image.png", uri };
+    const payload = { name: name || "studio_image.png", uri, path: sourcePath || activePhoto?.path || "" };
     setInputForTab(destTab, payload);
     setTab(destTab);
     const labelMap = { portrait: "Portrait Ref", edit: "AI Edit", expand: "Expand", skin: "Retouch" };
@@ -577,7 +875,7 @@ export default function App() {
       return;
     }
     setSkinRunning(true);
-    setProgress({ stage: "starting", pct: 6, detail: "Initializing local GPU pass..." });
+    setProgress({ stage: "starting", pct: 6, detail: `Initializing ${selectedModelSpec?.label || "local GPU"} pass...` });
     try {
       const res = await apiPost(baseUrl, "/v1/skin/enhance", {
         image_b64: skinInput.uri,
@@ -585,12 +883,43 @@ export default function App() {
         mode: skinMode,
         realism,
         texture,
+        sigma_lie_enabled: skinSigmaLie,
+        sigma_lie_factor: skinSigmaFactor,
+        id_guidance_enabled: skinIdLock,
+        id_guidance_strength: skinIdStrength,
+        id_guidance_end: skinIdEnd,
+        lora_id: skinLoraId || null,
+        lora_scale: skinLoraScale,
         locked: Array.from(locked),
       });
-      setSkinResult(res);
+      const srcPath = skinInput?.path || "";
+      const taggedName = buildTaggedFilename({
+        sourceName: skinInput?.name || "skin",
+        mode: `skin-${skinMode}`,
+        engineKey: skinModel,
+        sigmaLie: skinSigmaLie,
+        idGuidance: skinIdLock,
+        loraId: skinLoraId,
+        identityCos: res.identity_cos,
+      });
+      const enriched = { ...res, sourcePath: srcPath, taggedFilename: taggedName };
+      setSkinResult(enriched);
       setSkinZoom("face");
-      setSkinHistory((prev) => [res, ...prev].slice(0, 12));
-      setActivePhoto({ name: `retouch_${res.job_id}.png`, uri: res.full_uri });
+      setSkinHistory((prev) => [enriched, ...prev].slice(0, 12));
+      setActivePhoto({ name: taggedName, uri: res.full_uri, path: srcPath });
+      pushGalleryItem({
+        kind: "skin",
+        name: taggedName,
+        label: `Skin · ${shortEngineTag(skinModel)}`,
+        uri: res.full_uri,
+        thumbUri: res.face_uri,
+        sourcePath: srcPath,
+        identityCos: res.identity_cos,
+        filename: taggedName,
+      });
+      if (autoSaveBeside && srcPath) {
+        await savePhotoSmart({ uri: res.full_uri, filename: taggedName, sourcePath: srcPath });
+      }
       refreshState();
     } catch (e) {
       if (String(e.message).startsWith("MODEL_NOT_INSTALLED:")) {
@@ -671,9 +1000,29 @@ export default function App() {
         zoom_out_pct: expZoomOut,
         prompt: expPrompt,
       });
-      setExpResult(res);
-      setExpHistory((prev) => [res, ...prev].slice(0, 12));
-      setActivePhoto({ name: `expand_${res.job_id}.png`, uri: res.full_uri });
+      const srcPath = expInput?.path || "";
+      const taggedName = buildTaggedFilename({
+        sourceName: expInput?.name || "expand",
+        mode: "expand",
+        engineKey: "flux2_klein",
+        aspect: expAspect,
+      });
+      const enriched = { ...res, sourcePath: srcPath, taggedFilename: taggedName };
+      setExpResult(enriched);
+      setExpHistory((prev) => [enriched, ...prev].slice(0, 12));
+      setActivePhoto({ name: taggedName, uri: res.full_uri, path: srcPath });
+      pushGalleryItem({
+        kind: "expand",
+        name: taggedName,
+        label: `Expand · ${expAspect}`,
+        uri: res.full_uri,
+        thumbUri: res.preview_uri,
+        sourcePath: srcPath,
+        filename: taggedName,
+      });
+      if (autoSaveBeside && srcPath) {
+        await savePhotoSmart({ uri: res.full_uri, filename: taggedName, sourcePath: srcPath });
+      }
       refreshState();
     } catch (e) {
       if (String(e.message).startsWith("MODEL_NOT_INSTALLED:")) {
@@ -764,16 +1113,35 @@ export default function App() {
   const texturePct = texture * 100;
   const zoomOutPct = (expZoomOut / 35) * 100;
 
-  const activeExport =
+  const activeSaveTarget =
     tab === "portrait" && portResult
-      ? () => triggerDownload(portResult.full_uri, `portrait_${portResult.seed}_${portResult.job_id}.png`)
+      ? {
+          uri: portResult.full_uri,
+          filename: portResult.taggedFilename || `portrait_${portResult.seed}_${portResult.job_id}.png`,
+          sourcePath: portResult.sourcePath || portInput?.path || "",
+        }
       : tab === "edit" && editResult
-        ? () => triggerDownload(editResult.full_uri, `edit_${editResult.seed}_${editResult.job_id}.png`)
+        ? {
+            uri: editResult.full_uri,
+            filename: editResult.taggedFilename || `edit_${editResult.seed}_${editResult.job_id}.png`,
+            sourcePath: editResult.sourcePath || editInput?.path || "",
+          }
         : tab === "skin" && skinResult
-          ? () => triggerDownload(skinResult.full_uri, `skin_${skinResult.engine}_${skinResult.job_id}.png`)
+          ? {
+              uri: skinResult.full_uri,
+              filename: skinResult.taggedFilename || `skin_${skinResult.engine}_${skinResult.job_id}.png`,
+              sourcePath: skinResult.sourcePath || skinInput?.path || "",
+            }
           : tab === "expand" && expResult
-            ? () => triggerDownload(expResult.full_uri, `expand_${expAspect.replace(":", "x")}_${expResult.job_id}.png`)
+            ? {
+                uri: expResult.full_uri,
+                filename: expResult.taggedFilename || `expand_${expAspect.replace(":", "x")}_${expResult.job_id}.png`,
+                sourcePath: expResult.sourcePath || expInput?.path || "",
+              }
             : null;
+
+  const compareItemA = compareIds[0] ? gallery.find((x) => x.id === compareIds[0]) : null;
+  const compareItemB = compareIds[1] ? gallery.find((x) => x.id === compareIds[1]) : null;
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#0a0a09] text-[#f5f1e8]">
@@ -845,6 +1213,17 @@ export default function App() {
           e.target.value = "";
         }}
       />
+      <input
+        ref={stripFileRef}
+        type="file"
+        accept="image/*"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          readFilesIntoStrip(e.target.files);
+          e.target.value = "";
+        }}
+      />
 
       {/* 48px Studio Top Chrome */}
       <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-white/[0.08] bg-[#121211] px-4">
@@ -856,10 +1235,10 @@ export default function App() {
           <button
             type="button"
             onClick={() => setTab("models")}
-            title={`Version v${appUpdate.currentVersion || health?.version || "1.3.0"}${appUpdate.build ? ` (build ${appUpdate.build}${appUpdate.sha ? ` · ${appUpdate.sha}` : ""})` : ""}`}
+            title={`Version v${appUpdate.currentVersion || health?.version || "1.4.0"}${appUpdate.build ? ` (build ${appUpdate.build}${appUpdate.sha ? ` · ${appUpdate.sha}` : ""})` : ""}`}
             className="hidden sm:inline-flex items-center rounded border border-white/[0.08] bg-[#171715] px-1.5 py-0.5 font-mono-num text-[10px] text-[#8e897f] hover:border-[#dfa958]/40 hover:text-[#e6e1d7] whitespace-nowrap cursor-pointer"
           >
-            v{appUpdate.currentVersion || health?.version || "1.3.0"}
+            v{appUpdate.currentVersion || health?.version || "1.4.0"}
             {appUpdate.build ? ` · b${appUpdate.build}` : ""}
           </button>
           {appUpdate.state === "available" && appUpdate.availableVersion && (
@@ -940,14 +1319,29 @@ export default function App() {
             </button>
           )}
 
-          {activeExport && (
-            <button
-              onClick={activeExport}
-              className="flex items-center gap-1.5 rounded-lg bg-[#f5f1e8] px-3 py-1 text-[11.5px] font-semibold text-[#0d0d0c] hover:bg-white enabled:active:scale-[0.96] whitespace-nowrap cursor-pointer transition-[background-color,transform] duration-150"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span>Export PNG</span>
-            </button>
+          {activeSaveTarget && (
+            <div className="flex items-center gap-1">
+              <button
+                onClick={() => savePhotoSmart(activeSaveTarget, { askFolder: false })}
+                title={
+                  activeSaveTarget.sourcePath
+                    ? `Save directly beside source in ${dirnameFromPath(activeSaveTarget.sourcePath)}`
+                    : "Save tagged PNG"
+                }
+                className="flex items-center gap-1.5 rounded-lg bg-[#f5f1e8] px-3 py-1 text-[11.5px] font-semibold text-[#0d0d0c] hover:bg-white enabled:active:scale-[0.96] whitespace-nowrap cursor-pointer transition-[background-color,transform] duration-150"
+              >
+                <Save className="h-3.5 w-3.5" />
+                <span>{activeSaveTarget.sourcePath ? "Save Beside Source" : "Save PNG"}</span>
+              </button>
+              <button
+                onClick={() => savePhotoSmart(activeSaveTarget, { askFolder: true })}
+                title="Save to a chosen folder..."
+                className="flex items-center gap-1 rounded-lg border border-white/[0.1] bg-[#171715] px-2 py-1 text-[11px] font-medium text-[#d8d3c8] hover:border-[#dfa958]/50 hover:text-[#dfa958] enabled:active:scale-[0.96] whitespace-nowrap cursor-pointer transition-[border-color,color,transform] duration-150"
+              >
+                <FolderOpen className="h-3.5 w-3.5" />
+                <span className="hidden lg:inline">Folder</span>
+              </button>
+            </div>
           )}
 
           <div className="relative">
@@ -1032,24 +1426,38 @@ export default function App() {
 
       {/* Subtle Status Notice Strip */}
       {statusNotice && !errorMsg && (
-        <div className="shrink-0 flex items-center justify-between border-b border-[#5ec28d]/20 bg-[#121915] px-4 py-1 text-[11.5px] text-[#9be0b8]">
+        <div className="shrink-0 flex items-center justify-between gap-3 border-b border-[#5ec28d]/20 bg-[#121915] px-4 py-1 text-[11.5px] text-[#9be0b8]">
           <span className="truncate">{statusNotice}</span>
-          <button
-            onClick={() => setStatusNotice("")}
-            className="ml-3 text-[10.5px] font-medium text-[#7ac89c] hover:text-white whitespace-nowrap cursor-pointer"
-          >
-            OK
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {lastSavedPath && desktop?.revealFile && (
+              <button
+                type="button"
+                onClick={() => desktop.revealFile(lastSavedPath)}
+                className="rounded border border-[#5ec28d]/40 bg-[#5ec28d]/12 px-2 py-0.5 text-[10.5px] font-semibold text-[#b8f0d0] hover:bg-[#5ec28d]/22 whitespace-nowrap cursor-pointer"
+              >
+                Show in Folder
+              </button>
+            )}
+            <button
+              onClick={() => {
+                setStatusNotice("");
+                setLastSavedPath("");
+              }}
+              className="text-[10.5px] font-medium text-[#7ac89c] hover:text-white whitespace-nowrap cursor-pointer"
+            >
+              OK
+            </button>
+          </div>
         </div>
       )}
 
       {/* ================================================================= */}
-      {/* WORKSPACE 1: PORTRAIT GEN (FLUX.2 KLEIN 4B)                       */}
+      {/* WORKSPACE 1: PORTRAIT GEN                                         */}
       {/* ================================================================= */}
       {tab === "portrait" && (
         <PortraitWorkspace
           refInput={portInput}
-          onPickFile={() => portFileRef.current?.click()}
+          onPickFile={() => pickImageForTab("portrait")}
           onDropFile={(f) =>
             readFileInto(f, (p) => {
               setPortInput(p);
@@ -1098,18 +1506,38 @@ export default function App() {
           history={portHistory}
           onSelectHistory={(item) => setPortResult(item)}
           onRun={runPortraitGenerate}
-          onSendImage={sendImageToTab}
+          onSendImage={(dest, uri, name) => sendImageToTab(dest, uri, name, portResult?.sourcePath || portInput?.path || "")}
+          inspectorWidth={inspectorWidth}
+          onChangeInspectorWidth={setInspectorWidth}
+          models={portraitModels}
+          selectedModel={portModel}
+          onSelectModel={(k) => {
+            setPortModel(k);
+            const sp = models.find((m) => m.key === k);
+            if (sp?.steps) setPortSteps(sp.steps);
+          }}
+          onOpenCatalog={() => setTab("models")}
+          loras={loras}
+          loraId={portLoraId}
+          onChangeLoraId={setPortLoraId}
+          loraScale={portLoraScale}
+          onChangeLoraScale={setPortLoraScale}
+          onImportLora={handleImportLora}
+          sigmaLieEnabled={portSigmaLie}
+          onToggleSigmaLie={setPortSigmaLie}
+          sigmaLieFactor={portSigmaFactor}
+          onChangeSigmaLieFactor={setPortSigmaFactor}
         />
       )}
 
       {/* ================================================================= */}
-      {/* WORKSPACE 2: AI INSTRUCTION EDIT (FLUX.2 KLEIN 4B)                */}
+      {/* WORKSPACE 2: AI INSTRUCTION EDIT                                  */}
       {/* ================================================================= */}
       {tab === "edit" && (
         <EditWorkspace
           srcInput={editInput}
           ref2Input={editRef2}
-          onPickSrc={() => editFileRef.current?.click()}
+          onPickSrc={() => pickImageForTab("edit")}
           onDropSrc={(f) =>
             readFileInto(f, (p) => {
               setEditInput(p);
@@ -1160,12 +1588,42 @@ export default function App() {
           onSelectHistory={(item) => setEditResult(item)}
           onChainOutput={() => {
             if (!editResult?.full_uri) return;
-            setEditInput({ name: `edit_${editResult.job_id}.png`, uri: editResult.full_uri });
+            setEditInput({
+              name: editResult.taggedFilename || `edit_${editResult.job_id}.png`,
+              uri: editResult.full_uri,
+              path: editResult.sourcePath || editInput?.path || "",
+            });
             setEditResult(null);
             setStatusNotice("Promoted edit result to source for next pass.");
           }}
           onRun={runEditGenerate}
-          onSendImage={sendImageToTab}
+          onSendImage={(dest, uri, name) => sendImageToTab(dest, uri, name, editResult?.sourcePath || editInput?.path || "")}
+          inspectorWidth={inspectorWidth}
+          onChangeInspectorWidth={setInspectorWidth}
+          models={editModels}
+          selectedModel={editModel}
+          onSelectModel={(k) => {
+            setEditModel(k);
+            const sp = models.find((m) => m.key === k);
+            if (sp?.steps) setEditSteps(sp.steps);
+          }}
+          onOpenCatalog={() => setTab("models")}
+          loras={loras}
+          loraId={editLoraId}
+          onChangeLoraId={setEditLoraId}
+          loraScale={editLoraScale}
+          onChangeLoraScale={setEditLoraScale}
+          onImportLora={handleImportLora}
+          sigmaLieEnabled={editSigmaLie}
+          onToggleSigmaLie={setEditSigmaLie}
+          sigmaLieFactor={editSigmaFactor}
+          onChangeSigmaLieFactor={setEditSigmaFactor}
+          idGuidanceEnabled={editIdLock}
+          onToggleIdGuidance={setEditIdLock}
+          idGuidanceStrength={editIdStrength}
+          onChangeIdGuidanceStrength={setEditIdStrength}
+          idGuidanceEnd={editIdEnd}
+          onChangeIdGuidanceEnd={setEditIdEnd}
         />
       )}
 
@@ -1212,6 +1670,17 @@ export default function App() {
             }}
             className="darkroom-stage relative flex flex-1 min-w-0 min-h-0 flex-col"
           >
+            <GenerationOverlay
+              active={skinRunning}
+              mode="skin"
+              progress={progress}
+              modelLabel={selectedModelSpec?.label || "FLUX.2 klein 4B"}
+              badges={[
+                ...(skinSigmaLie && selectedModelSpec?.supports_sigma_lie !== false ? ["Sigma-Lie"] : []),
+                ...(skinIdLock && selectedModelSpec?.supports_id_guidance !== false ? ["ID Lock"] : []),
+                ...(skinLoraId ? ["LoRA"] : []),
+              ]}
+            />
             {skinInput ? (
               <CompareCanvas
                 leftSrc={skinPair.left}
@@ -1286,7 +1755,7 @@ export default function App() {
                   </p>
                   <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
                     <button
-                      onClick={() => skinFileRef.current?.click()}
+                      onClick={() => pickImageForTab("skin")}
                       className="flex items-center gap-2 rounded-lg bg-[#f5f1e8] px-4 py-2 text-[12.5px] font-semibold text-[#0d0d0c] hover:bg-white enabled:active:scale-[0.96] whitespace-nowrap cursor-pointer transition-[background-color,transform] duration-150"
                     >
                       <Upload className="h-3.5 w-3.5" />
@@ -1325,8 +1794,8 @@ export default function App() {
             )}
           </section>
 
-          {/* Right Precision Inspector (Capture One / Lightroom convention) */}
-          <aside className="flex w-[324px] shrink-0 flex-col border-l border-white/[0.08] bg-[#121211]">
+          {/* Right Precision Inspector (Draggable Width) */}
+          <ResizableInspector width={inspectorWidth} onChangeWidth={setInspectorWidth}>
             <div className="studio-scroll flex-1 overflow-y-auto divide-y divide-white/[0.07]">
               {/* Source Portrait Strip */}
               <div className="p-4">
@@ -1336,7 +1805,7 @@ export default function App() {
                   </span>
                   {skinInput && (
                     <button
-                      onClick={() => skinFileRef.current?.click()}
+                      onClick={() => pickImageForTab("skin")}
                       className="text-[11px] font-medium text-[#dfa958] hover:text-[#f0c780] whitespace-nowrap cursor-pointer"
                     >
                       Replace
@@ -1344,7 +1813,7 @@ export default function App() {
                   )}
                 </div>
                 <button
-                  onClick={() => skinFileRef.current?.click()}
+                  onClick={() => pickImageForTab("skin")}
                   className="flex w-full items-center gap-3 rounded-lg border border-white/[0.08] bg-[#171715] p-2 text-left hover:border-white/[0.16] cursor-pointer transition-[border-color] duration-150"
                 >
                   {skinInput ? (
@@ -1416,6 +1885,31 @@ export default function App() {
                   </div>
                 )}
               </div>
+
+              {/* Sigma-Lie Detail Boost, Late-Release ID Lock & LoRA */}
+              <ResearchControls
+                mode="skin"
+                showModelSelector={false}
+                models={skinModels}
+                selectedModel={skinModel}
+                onSelectModel={setSkinModel}
+                loras={loras}
+                loraId={skinLoraId}
+                onChangeLoraId={setSkinLoraId}
+                loraScale={skinLoraScale}
+                onChangeLoraScale={setSkinLoraScale}
+                onImportLora={handleImportLora}
+                sigmaLieEnabled={skinSigmaLie}
+                onToggleSigmaLie={setSkinSigmaLie}
+                sigmaLieFactor={skinSigmaFactor}
+                onChangeSigmaLieFactor={setSkinSigmaFactor}
+                idGuidanceEnabled={skinIdLock}
+                onToggleIdGuidance={setSkinIdLock}
+                idGuidanceStrength={skinIdStrength}
+                onChangeIdGuidanceStrength={setSkinIdStrength}
+                idGuidanceEnd={skinIdEnd}
+                onChangeIdGuidanceEnd={setSkinIdEnd}
+              />
 
               {/* Realism & Live Texture Sliders */}
               <div className="flex flex-col gap-4 p-4">
@@ -1603,7 +2097,7 @@ export default function App() {
                 )}
               </button>
             </div>
-          </aside>
+          </ResizableInspector>
         </div>
       )}
 
@@ -1649,6 +2143,13 @@ export default function App() {
             }}
             className="darkroom-stage relative flex flex-1 min-w-0 min-h-0 flex-col"
           >
+            <GenerationOverlay
+              active={expRunning}
+              mode="expand"
+              progress={progress}
+              modelLabel="FLUX.2 klein 4B + Outpaint LoRA"
+              badges={[expAspect, ...(expZoomOut > 0 ? [`Zoom ${expZoomOut}%`] : [])]}
+            />
             {expResult ? (
               <CompareCanvas
                 leftSrc={expResult.before_canvas_uri}
@@ -1709,7 +2210,7 @@ export default function App() {
                   </p>
                   <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
                     <button
-                      onClick={() => expFileRef.current?.click()}
+                      onClick={() => pickImageForTab("expand")}
                       className="flex items-center gap-2 rounded-lg bg-[#f5f1e8] px-4 py-2 text-[12.5px] font-semibold text-[#0d0d0c] hover:bg-white enabled:active:scale-[0.96] whitespace-nowrap cursor-pointer transition-[background-color,transform] duration-150"
                     >
                       <Upload className="h-3.5 w-3.5" />
@@ -1739,8 +2240,8 @@ export default function App() {
             )}
           </section>
 
-          {/* Right Expand Inspector */}
-          <aside className="flex w-[324px] shrink-0 flex-col border-l border-white/[0.08] bg-[#121211]">
+          {/* Right Expand Inspector (Draggable Width) */}
+          <ResizableInspector width={inspectorWidth} onChangeWidth={setInspectorWidth}>
             <div className="studio-scroll flex-1 overflow-y-auto divide-y divide-white/[0.07]">
               <div className="p-4">
                 <div className="mb-2.5 flex items-center justify-between">
@@ -1749,7 +2250,7 @@ export default function App() {
                   </span>
                   {expInput && (
                     <button
-                      onClick={() => expFileRef.current?.click()}
+                      onClick={() => pickImageForTab("expand")}
                       className="text-[11px] font-medium text-[#dfa958] hover:text-[#f0c780] whitespace-nowrap cursor-pointer"
                     >
                       Replace
@@ -1757,7 +2258,7 @@ export default function App() {
                   )}
                 </div>
                 <button
-                  onClick={() => expFileRef.current?.click()}
+                  onClick={() => pickImageForTab("expand")}
                   className="flex w-full items-center gap-3 rounded-lg border border-white/[0.08] bg-[#171715] p-2 text-left hover:border-white/[0.16] cursor-pointer transition-[border-color] duration-150"
                 >
                   {expInput ? (
@@ -1882,7 +2383,7 @@ export default function App() {
                 )}
               </button>
             </div>
-          </aside>
+          </ResizableInspector>
         </div>
       )}
 
@@ -2352,6 +2853,86 @@ export default function App() {
           </main>
         );
       })()}
+
+      {/* Persistent Bottom Studio Photo Strip (Source + All Outputs + Compare Any 2) */}
+      {tab !== "models" && (
+        <PhotoStrip
+          items={gallery}
+          collapsed={stripCollapsed}
+          onToggleCollapse={() => setStripCollapsed((v) => !v)}
+          compareMode={compareMode}
+          compareIds={compareIds}
+          onToggleCompareMode={() => {
+            setCompareMode((v) => {
+              if (v) setCompareIds([]);
+              return !v;
+            });
+          }}
+          onToggleSelectCompare={(id) => {
+            setCompareIds((prev) => {
+              if (prev.includes(id)) return prev.filter((x) => x !== id);
+              const next = [...prev, id].slice(-2);
+              if (next.length === 2) setCompareOpen(true);
+              return next;
+            });
+          }}
+          onOpenCompareView={() => {
+            if (compareIds.length === 2) setCompareOpen(true);
+          }}
+          onLoadItem={(item) => {
+            const payload = { name: item.name, uri: item.uri, path: item.sourcePath || "" };
+            setInputForTab(tab, payload);
+            setStatusNotice(`Loaded ${item.label || item.name} into workspace.`);
+          }}
+          onSaveItem={(item) =>
+            savePhotoSmart(
+              { uri: item.uri, filename: item.filename || item.name, sourcePath: item.sourcePath || "" },
+              { askFolder: false }
+            )
+          }
+          onSaveItemToFolder={(item) =>
+            savePhotoSmart(
+              { uri: item.uri, filename: item.filename || item.name, sourcePath: item.sourcePath || "" },
+              { askFolder: true }
+            )
+          }
+          onRemoveItem={(id) => {
+            setGallery((prev) => prev.filter((x) => x.id !== id));
+            setCompareIds((prev) => prev.filter((x) => x !== id));
+          }}
+          onClearAll={() => {
+            setGallery([]);
+            setCompareIds([]);
+            setCompareMode(false);
+          }}
+          onAddPhotos={addPhotosToStrip}
+          onDropFiles={readFilesIntoStrip}
+          autoSave={autoSaveBeside}
+          onToggleAutoSave={setAutoSaveBeside}
+        />
+      )}
+
+      {/* Full-Stage Any-2 Strip Compare Modal */}
+      {compareOpen && compareItemA && compareItemB && (
+        <GalleryCompareModal
+          itemA={compareItemA}
+          itemB={compareItemB}
+          onSwap={() => setCompareIds([compareIds[1], compareIds[0]])}
+          onClose={() => setCompareOpen(false)}
+          onSaveItem={(item) =>
+            savePhotoSmart(
+              { uri: item.uri, filename: item.filename || item.name, sourcePath: item.sourcePath || "" },
+              { askFolder: false }
+            )
+          }
+          onSaveItemToFolder={(item) =>
+            savePhotoSmart(
+              { uri: item.uri, filename: item.filename || item.name, sourcePath: item.sourcePath || "" },
+              { askFolder: true }
+            )
+          }
+        />
+      )}
     </div>
   );
 }

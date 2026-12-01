@@ -1,8 +1,11 @@
 import React, { useState } from "react";
 import { Dices, ImagePlus, Layers, Loader2, RefreshCw, Sparkles, Upload, Wand2, X } from "lucide-react";
 import CompareCanvas from "./CompareCanvas.jsx";
+import GenerationOverlay from "./GenerationOverlay.jsx";
 import HandoffBar from "./HandoffBar.jsx";
 import PromptSlotPanel from "./PromptSlotPanel.jsx";
+import ResearchControls from "./ResearchControls.jsx";
+import ResizableInspector from "./ResizableInspector.jsx";
 
 export default function EditWorkspace({
   srcInput,
@@ -41,11 +44,40 @@ export default function EditWorkspace({
   onChainOutput,
   onRun,
   onSendImage,
+  inspectorWidth,
+  onChangeInspectorWidth,
+  models,
+  selectedModel,
+  onSelectModel,
+  onOpenCatalog,
+  loras,
+  loraId,
+  onChangeLoraId,
+  loraScale,
+  onChangeLoraScale,
+  onImportLora,
+  sigmaLieEnabled,
+  onToggleSigmaLie,
+  sigmaLieFactor,
+  onChangeSigmaLieFactor,
+  idGuidanceEnabled,
+  onToggleIdGuidance,
+  idGuidanceStrength,
+  onChangeIdGuidanceStrength,
+  idGuidanceEnd,
+  onChangeIdGuidanceEnd,
 }) {
   const [dragging, setDragging] = useState(false);
 
   const stageImage = result?.full_uri || srcInput?.uri || null;
   const stageName = result ? `edit_${result.job_id}.png` : srcInput?.name || "edit.png";
+  const curModelSpec = (models || []).find((m) => m.key === selectedModel);
+  const maxSteps = curModelSpec?.steps > 8 ? 32 : 8;
+  const genBadges = [
+    ...(sigmaLieEnabled && curModelSpec?.supports_sigma_lie !== false ? ["Sigma-Lie"] : []),
+    ...(idGuidanceEnabled && curModelSpec?.supports_id_guidance !== false ? ["ID Lock"] : []),
+    ...(loraId ? ["LoRA"] : []),
+  ];
 
   return (
     <div className="flex flex-1 min-h-0 overflow-hidden">
@@ -91,6 +123,13 @@ export default function EditWorkspace({
           dragging ? "ring-2 ring-inset ring-[#dfa958]/70" : ""
         }`}
       >
+        <GenerationOverlay
+          active={running}
+          mode="edit"
+          progress={progress}
+          modelLabel={curModelSpec?.label || "FLUX.2 klein 4B"}
+          badges={genBadges}
+        />
         {result ? (
           <CompareCanvas
             leftSrc={result.orig_uri}
@@ -209,8 +248,8 @@ export default function EditWorkspace({
         )}
       </section>
 
-      {/* Right Precision Inspector */}
-      <aside className="flex w-[324px] shrink-0 flex-col border-l border-white/[0.08] bg-[#121211]">
+      {/* Right Precision Inspector (Draggable Width) */}
+      <ResizableInspector width={inspectorWidth} onChangeWidth={onChangeInspectorWidth}>
         <div className="studio-scroll flex-1 overflow-y-auto divide-y divide-white/[0.07]">
           {/* Source Image Strip */}
           <div className="flex flex-col gap-2.5 p-4">
@@ -318,6 +357,31 @@ export default function EditWorkspace({
             lastPicks={result?.wildcard_picks || []}
           />
 
+          {/* Model Engine, Sigma-Lie, ID Lock & LoRA */}
+          <ResearchControls
+            mode="edit"
+            models={models}
+            selectedModel={selectedModel}
+            onSelectModel={onSelectModel}
+            onOpenCatalog={onOpenCatalog}
+            loras={loras}
+            loraId={loraId}
+            onChangeLoraId={onChangeLoraId}
+            loraScale={loraScale}
+            onChangeLoraScale={onChangeLoraScale}
+            onImportLora={onImportLora}
+            sigmaLieEnabled={sigmaLieEnabled}
+            onToggleSigmaLie={onToggleSigmaLie}
+            sigmaLieFactor={sigmaLieFactor}
+            onChangeSigmaLieFactor={onChangeSigmaLieFactor}
+            idGuidanceEnabled={idGuidanceEnabled}
+            onToggleIdGuidance={onToggleIdGuidance}
+            idGuidanceStrength={idGuidanceStrength}
+            onChangeIdGuidanceStrength={onChangeIdGuidanceStrength}
+            idGuidanceEnd={idGuidanceEnd}
+            onChangeIdGuidanceEnd={onChangeIdGuidanceEnd}
+          />
+
           {/* Steps & Seed */}
           <div className="flex flex-col gap-3 p-4">
             <div>
@@ -328,11 +392,11 @@ export default function EditWorkspace({
               <input
                 type="range"
                 min="2"
-                max="8"
+                max={maxSteps}
                 step="1"
-                value={steps}
+                value={Math.min(maxSteps, steps)}
                 onChange={(e) => onChangeSteps(Number(e.target.value))}
-                style={{ "--pct": `${((steps - 2) / 6) * 100}%` }}
+                style={{ "--pct": `${((Math.min(maxSteps, steps) - 2) / Math.max(1, maxSteps - 2)) * 100}%` }}
                 className="studio-slider"
               />
             </div>
@@ -398,7 +462,7 @@ export default function EditWorkspace({
             )}
           </button>
         </div>
-      </aside>
+      </ResizableInspector>
     </div>
   );
 }

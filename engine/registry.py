@@ -17,6 +17,8 @@ from typing import Any, Callable, Dict, List, Optional
 
 from PIL import Image
 
+from engine.guidance import prepare_flux2_id_guidance, sigma_lie_context
+from engine.loras import resolve_lora_spec
 from engine.settings import configure_hf_env, data_home, detect_device_info
 
 
@@ -33,10 +35,15 @@ class ModelSpec:
     parent_key: Optional[str] = None
     filename: Optional[str] = None
     supports_expand: bool = False
+    supports_portrait: bool = False
+    supports_edit: bool = False
+    supports_sigma_lie: bool = False
+    supports_id_guidance: bool = False
     vram_gb_est: float = 9.5
     mac_16gb_fit: str = "Yes"
     description: str = ""
     steps: int = 4
+    default_guidance_scale: float = 1.0
     identity_cos_est: Optional[float] = None
     eta_4090_s: str = "~9s"
     eta_4080_s: str = "~13s"
@@ -46,6 +53,7 @@ class ModelSpec:
     pipeline_type: str = "flux2_klein"
     custom: bool = False
     extra_repos: List[str] = field(default_factory=list)
+    ignore_patterns: List[str] = field(default_factory=list)
 
 
 SKIN_PROMPTS = {
@@ -117,10 +125,10 @@ def is_repo_installed(repo_id: str, filename: Optional[str] = None, min_bytes: i
             if (snap / filename).exists():
                 return True
         return False
-    # Diffusers repo is installed once a snapshot has model_index.json + safetensors blobs.
+    # Diffusers repo is installed once a snapshot has model_index.json or transformer/config.json + safetensors blobs.
     has_index = False
     for snap in snaps.iterdir():
-        if (snap / "model_index.json").exists():
+        if (snap / "model_index.json").exists() or (snap / "transformer" / "config.json").exists():
             has_index = True
             break
     if not has_index:
@@ -135,6 +143,8 @@ class BaseSkinEngine:
         self.pipe: Any = None
         self.outpaint_lora_loaded: bool = False
         self.outpaint_lora_active: bool = False
+        self._loaded_loras: Dict[str, str] = {}
+        self._active_lora_adapter: Optional[str] = None
 
     def load(self, progress_cb: Optional[Callable[[str, int, str], None]] = None) -> None:
         raise NotImplementedError
@@ -147,6 +157,14 @@ class BaseSkinEngine:
         mode: str,
         seed: int = 42,
         step_cb: Optional[Callable[[int, int], None]] = None,
+        sigma_lie_enabled: bool = True,
+        sigma_lie_factor: float = -0.05,
+        id_guidance_enabled: bool = True,
+        id_guidance_strength: float = 0.25,
+        id_guidance_end: float = 0.75,
+        lora_id: Optional[str] = None,
+        lora_scale: float = 0.75,
+        steps: Optional[int] = None,
     ) -> Image.Image:
         raise NotImplementedError
 
@@ -169,6 +187,10 @@ class BaseSkinEngine:
         steps: int = 4,
         seed: int = 42,
         step_cb: Optional[Callable[[int, int], None]] = None,
+        sigma_lie_enabled: bool = False,
+        sigma_lie_factor: float = -0.04,
+        lora_id: Optional[str] = None,
+        lora_scale: float = 0.75,
     ) -> Image.Image:
         raise NotImplementedError("This engine does not support local portrait generation.")
 
@@ -181,6 +203,13 @@ class BaseSkinEngine:
         seed: int = 42,
         max_side: int = 1024,
         step_cb: Optional[Callable[[int, int], None]] = None,
+        sigma_lie_enabled: bool = True,
+        sigma_lie_factor: float = -0.04,
+        id_guidance_enabled: bool = False,
+        id_guidance_strength: float = 0.20,
+        id_guidance_end: float = 0.75,
+        lora_id: Optional[str] = None,
+        lora_scale: float = 0.75,
     ) -> Image.Image:
         raise NotImplementedError("This engine does not support local AI image editing.")
 
@@ -188,6 +217,8 @@ class BaseSkinEngine:
         self.pipe = None
         self.outpaint_lora_loaded = False
         self.outpaint_lora_active = False
+        self._loaded_loras = {}
+        self._active_lora_adapter = None
         gc.collect()
         try:
             import torch
@@ -212,15 +243,20 @@ class Flux2KleinEngine(BaseSkinEngine):
         recommended=True,
         default=True,
         supports_expand=True,
+        supports_portrait=True,
+        supports_edit=True,
+        supports_sigma_lie=True,
+        supports_id_guidance=True,
         vram_gb_est=9.2,
         mac_16gb_fit="Yes (4-step offload)",
         steps=4,
+        default_guidance_scale=1.0,
         identity_cos_est=96.5,
         eta_4090_s="~9s",
         eta_4080_s="~13s",
         eta_m1_pro_s="~38-55s",
-        best_for="Portrait Gen, AI Edit, Natural Skin Pores & Expand",
-        capabilities=["Portrait Gen", "AI Edit", "Skin Realism", "Generative Expand"],
+        best_for="Fast Portrait Gen, AI Edit, Natural Skin Pores & Expand",
+        capabilities=["Portrait Gen", "AI Edit", "Skin Realism", "Generative Expand", "Sigma-Lie", "ID Lock"],
         pipeline_type="flux2_klein",
         description="4-step editing-native FLUX.2 model (Apache 2.0). Powers Reference-to-Portrait selfies, AI instruction edits, natural skin pores, and 72.5 MB Generative Expand.",
     )
@@ -235,7 +271,7 @@ class Flux2KleinEngine(BaseSkinEngine):
         configure_hf_env()
         dev = detect_device_info()
         if progress_cb:
-            progress_cb("loading", 25, f"Loading FLUX.2 klein 4B on {dev['name']}...")
+            progress_cb("loading", 25, f"Loading {self.spec.label} on {dev['name']}...")
 
         dtype = torch.bfloat16 if dev["backend"] in ("cuda", "mps") else torch.float32
         self.pipe = Flux2KleinPipeline.from_pretrained(self.spec.repo_id, dtype=dtype)
@@ -250,6 +286,47 @@ class Flux2KleinEngine(BaseSkinEngine):
         else:
             self.pipe.to("cpu")
 
+    def _apply_lora(self, lora_id: Optional[str], lora_scale: float = 0.75) -> None:
+        if self.pipe is None:
+            return
+        if not lora_id or lora_id in ("none", "off"):
+            if self._active_lora_adapter is not None or self.outpaint_lora_active:
+                try:
+                    self.pipe.disable_lora()
+                except Exception:
+                    pass
+                self._active_lora_adapter = None
+                self.outpaint_lora_active = False
+            return
+
+        info = resolve_lora_spec(lora_id)
+        if info is None:
+            return
+        adapter_name = _KEY_CLEAN_RE.sub("_", info["id"])[:40] or "custom_lora"
+        if adapter_name not in self._loaded_loras:
+            configure_hf_env()
+            if info["source"] == "local":
+                p = Path(info["path"])
+                self.pipe.load_lora_weights(
+                    str(p.parent),
+                    weight_name=p.name,
+                    adapter_name=adapter_name,
+                )
+            else:
+                self.pipe.load_lora_weights(
+                    info["repo_id"],
+                    weight_name=info["filename"],
+                    adapter_name=adapter_name,
+                )
+            self._loaded_loras[adapter_name] = info["id"]
+        try:
+            self.pipe.enable_lora()
+        except Exception:
+            pass
+        self.pipe.set_adapters([adapter_name], adapter_weights=[float(lora_scale)])
+        self._active_lora_adapter = adapter_name
+        self.outpaint_lora_active = False
+
     def _set_outpaint_mode(self, enable: bool, lora_scale: float = 1.1) -> None:
         if self.pipe is None:
             return
@@ -262,12 +339,22 @@ class Flux2KleinEngine(BaseSkinEngine):
                     adapter_name="outpaint",
                 )
                 self.outpaint_lora_loaded = True
+            try:
+                self.pipe.enable_lora()
+            except Exception:
+                pass
             self.pipe.set_adapters(["outpaint"], adapter_weights=[float(lora_scale)])
             self.outpaint_lora_active = True
+            self._active_lora_adapter = "outpaint"
         else:
-            if self.outpaint_lora_loaded and self.outpaint_lora_active:
-                self.pipe.disable_lora()
+            if self.outpaint_lora_active or self._active_lora_adapter == "outpaint":
+                try:
+                    self.pipe.disable_lora()
+                except Exception:
+                    pass
                 self.outpaint_lora_active = False
+                if self._active_lora_adapter == "outpaint":
+                    self._active_lora_adapter = None
 
     def _make_generator(self, seed: int):
         import torch
@@ -284,11 +371,22 @@ class Flux2KleinEngine(BaseSkinEngine):
         mode: str,
         seed: int = 42,
         step_cb: Optional[Callable[[int, int], None]] = None,
+        sigma_lie_enabled: bool = True,
+        sigma_lie_factor: float = -0.05,
+        id_guidance_enabled: bool = True,
+        id_guidance_strength: float = 0.25,
+        id_guidance_end: float = 0.75,
+        lora_id: Optional[str] = None,
+        lora_scale: float = 0.75,
+        steps: Optional[int] = None,
     ) -> Image.Image:
         assert self.pipe is not None
         self._set_outpaint_mode(False)
+        self._apply_lora(lora_id, lora_scale=lora_scale)
         w, h = crop_pil.size
-        steps = 4
+        eff_steps = int(steps) if steps is not None else int(self.spec.steps)
+        eff_steps = max(2, min(40, eff_steps))
+        guidance_scale = float(self.spec.default_guidance_scale)
         intensity_phrase = (
             "subtle, light"
             if realism <= 0.6
@@ -305,21 +403,49 @@ class Flux2KleinEngine(BaseSkinEngine):
             f"Apply {intensity_phrase} real skin texture with {mode_phrase}: {base_prompt}."
         )
 
-        def _cb(_pipe, step_idx, _t, kwargs):
-            if step_cb:
-                step_cb(step_idx + 1, steps)
-            return kwargs
+        gen = self._make_generator(seed)
+        init_latents = None
+        cb = None
+        if id_guidance_enabled and float(id_guidance_strength) > 1e-6:
+            init_latents, cb = prepare_flux2_id_guidance(
+                self.pipe,
+                ref_pil=crop_pil,
+                width=w,
+                height=h,
+                generator=gen,
+                strength=id_guidance_strength,
+                end_pct=id_guidance_end,
+                step_cb=step_cb,
+            )
+        elif step_cb is not None:
+            def _cb(_pipe, step_idx, _t, kwargs):
+                step_cb(step_idx + 1, eff_steps)
+                return kwargs
+            cb = _cb
 
-        out = self.pipe(
-            image=[crop_pil],
-            prompt=prompt,
-            width=w,
-            height=h,
-            num_inference_steps=steps,
-            guidance_scale=1.0,
-            generator=self._make_generator(seed),
-            callback_on_step_end=_cb if step_cb else None,
-        ).images[0]
+        call_kwargs: Dict[str, Any] = {
+            "image": [crop_pil],
+            "prompt": prompt,
+            "width": w,
+            "height": h,
+            "num_inference_steps": eff_steps,
+            "guidance_scale": guidance_scale,
+            "generator": gen,
+        }
+        if init_latents is not None:
+            call_kwargs["latents"] = init_latents
+        if cb is not None:
+            call_kwargs["callback_on_step_end"] = cb
+            call_kwargs["callback_on_step_end_tensor_inputs"] = ["latents"]
+
+        with sigma_lie_context(
+            self.pipe.transformer,
+            enabled=sigma_lie_enabled,
+            factor=sigma_lie_factor,
+            start_pct=0.20,
+            end_pct=0.80,
+        ):
+            out = self.pipe(**call_kwargs).images[0]
         return out
 
     def diffuse_expand(
@@ -372,10 +498,16 @@ class Flux2KleinEngine(BaseSkinEngine):
         steps: int = 4,
         seed: int = 42,
         step_cb: Optional[Callable[[int, int], None]] = None,
+        sigma_lie_enabled: bool = False,
+        sigma_lie_factor: float = -0.04,
+        lora_id: Optional[str] = None,
+        lora_scale: float = 0.75,
     ) -> Image.Image:
         assert self.pipe is not None
         self._set_outpaint_mode(False)
-        eff_steps = max(2, min(8, int(steps)))
+        self._apply_lora(lora_id, lora_scale=lora_scale)
+        max_steps = 40 if self.spec.steps > 8 else 12
+        eff_steps = max(2, min(max_steps, int(steps)))
         w = _snap16(width, lo=512, hi=1408)
         h = _snap16(height, lo=512, hi=1408)
         eff_prompt = (prompt or "").strip() or (
@@ -393,13 +525,20 @@ class Flux2KleinEngine(BaseSkinEngine):
             "width": w,
             "height": h,
             "num_inference_steps": eff_steps,
-            "guidance_scale": 1.0,
+            "guidance_scale": float(self.spec.default_guidance_scale),
             "generator": self._make_generator(seed),
             "callback_on_step_end": _cb if step_cb else None,
         }
         if ref_pil is not None:
             call_kwargs["image"] = [self._fit_conditioning_pil(ref_pil, max_side=1024)]
-        return self.pipe(**call_kwargs).images[0]
+        with sigma_lie_context(
+            self.pipe.transformer,
+            enabled=sigma_lie_enabled,
+            factor=sigma_lie_factor,
+            start_pct=0.20,
+            end_pct=0.80,
+        ):
+            return self.pipe(**call_kwargs).images[0]
 
     def diffuse_edit(
         self,
@@ -410,10 +549,19 @@ class Flux2KleinEngine(BaseSkinEngine):
         seed: int = 42,
         max_side: int = 1024,
         step_cb: Optional[Callable[[int, int], None]] = None,
+        sigma_lie_enabled: bool = True,
+        sigma_lie_factor: float = -0.04,
+        id_guidance_enabled: bool = False,
+        id_guidance_strength: float = 0.20,
+        id_guidance_end: float = 0.75,
+        lora_id: Optional[str] = None,
+        lora_scale: float = 0.75,
     ) -> Image.Image:
         assert self.pipe is not None
         self._set_outpaint_mode(False)
-        eff_steps = max(2, min(8, int(steps)))
+        self._apply_lora(lora_id, lora_scale=lora_scale)
+        max_steps = 40 if self.spec.steps > 8 else 12
+        eff_steps = max(2, min(max_steps, int(steps)))
         cond_src = self._fit_conditioning_pil(src_pil, max_side=max_side)
         w, h = fit_work_dims(cond_src.width, cond_src.height, max_side=max_side)
         images = [cond_src]
@@ -423,21 +571,335 @@ class Flux2KleinEngine(BaseSkinEngine):
         if not eff_prompt:
             raise ValueError("Edit prompt is required.")
 
+        gen = self._make_generator(seed)
+        init_latents = None
+        cb = None
+        if id_guidance_enabled and float(id_guidance_strength) > 1e-6:
+            init_latents, cb = prepare_flux2_id_guidance(
+                self.pipe,
+                ref_pil=cond_src,
+                width=w,
+                height=h,
+                generator=gen,
+                strength=id_guidance_strength,
+                end_pct=id_guidance_end,
+                step_cb=step_cb,
+            )
+        elif step_cb is not None:
+            def _cb(_pipe, step_idx, _t, kwargs):
+                step_cb(step_idx + 1, eff_steps)
+                return kwargs
+            cb = _cb
+
+        call_kwargs: Dict[str, Any] = {
+            "image": images,
+            "prompt": eff_prompt,
+            "width": w,
+            "height": h,
+            "num_inference_steps": eff_steps,
+            "guidance_scale": float(self.spec.default_guidance_scale),
+            "generator": gen,
+        }
+        if init_latents is not None:
+            call_kwargs["latents"] = init_latents
+        if cb is not None:
+            call_kwargs["callback_on_step_end"] = cb
+            call_kwargs["callback_on_step_end_tensor_inputs"] = ["latents"]
+
+        with sigma_lie_context(
+            self.pipe.transformer,
+            enabled=sigma_lie_enabled,
+            factor=sigma_lie_factor,
+            start_pct=0.20,
+            end_pct=0.80,
+        ):
+            return self.pipe(**call_kwargs).images[0]
+
+
+class Flux2KleinBaseEngine(Flux2KleinEngine):
+    spec = ModelSpec(
+        key="flux2_klein_base",
+        label="FLUX.2 klein Base 4B (Undistilled Skin v2)",
+        repo_id="black-forest-labs/FLUX.2-klein-base-4B",
+        role="skin",
+        license="Apache 2.0",
+        est_gb=7.2,
+        recommended=True,
+        default=False,
+        parent_key="flux2_klein",
+        supports_expand=False,
+        supports_portrait=True,
+        supports_edit=True,
+        supports_sigma_lie=True,
+        supports_id_guidance=True,
+        vram_gb_est=9.4,
+        mac_16gb_fit="Yes (24-step offload)",
+        steps=24,
+        default_guidance_scale=4.0,
+        identity_cos_est=97.0,
+        eta_4090_s="~26s",
+        eta_4080_s="~38s",
+        eta_m1_pro_s="~110s",
+        best_for="Enhancor-grade Skin Realism with Sigma-Lie + Late-Release ID Lock",
+        capabilities=["Skin Realism v2", "Sigma-Lie", "ID Lock", "Portrait Gen", "AI Edit"],
+        pipeline_type="flux2_klein",
+        ignore_patterns=["flux-2-klein-*.safetensors", "text_encoder/*", "vae/*", "tokenizer/*"],
+        description="Undistilled 24-step FLUX.2 klein 4B (Apache 2.0). Reuses FLUX.2 klein 4B text encoder + VAE (only 7.2 GB transformer download!) for full Sigma-Lie + ID Lock headroom.",
+    )
+
+    def load(self, progress_cb: Optional[Callable[[str, int, str], None]] = None) -> None:
+        import torch
+        from diffusers import Flux2KleinPipeline, Flux2Transformer2DModel
+
+        configure_hf_env()
+        dev = detect_device_info()
+        if progress_cb:
+            progress_cb("loading", 25, f"Loading {self.spec.label} on {dev['name']}...")
+        dtype = torch.bfloat16 if dev["backend"] in ("cuda", "mps") else torch.float32
+        if is_repo_installed("black-forest-labs/FLUX.2-klein-4B"):
+            tf = Flux2Transformer2DModel.from_pretrained(
+                self.spec.repo_id, subfolder="transformer", dtype=dtype
+            )
+            self.pipe = Flux2KleinPipeline.from_pretrained(
+                "black-forest-labs/FLUX.2-klein-4B", transformer=tf, dtype=dtype
+            )
+        else:
+            self.pipe = Flux2KleinPipeline.from_pretrained(self.spec.repo_id, dtype=dtype)
+        if dev["backend"] == "cuda":
+            self.pipe.enable_model_cpu_offload()
+        elif dev["backend"] == "mps":
+            if dev.get("vram_total_mib", 0) <= 20000:
+                self.pipe.enable_sequential_cpu_offload(device="mps")
+            else:
+                self.pipe.to("mps")
+        else:
+            self.pipe.to("cpu")
+
+
+class Flux2Klein9BEngine(Flux2KleinEngine):
+    spec = ModelSpec(
+        key="flux2_klein_9b",
+        label="FLUX.2 klein 9B (8-bit High-Detail)",
+        repo_id="unsloth/FLUX.2-klein-9B",
+        role="skin",
+        license="FLUX Non-Commercial",
+        est_gb=32.3,
+        recommended=False,
+        default=False,
+        supports_expand=False,
+        supports_portrait=True,
+        supports_edit=True,
+        supports_sigma_lie=True,
+        supports_id_guidance=True,
+        vram_gb_est=10.5,
+        mac_16gb_fit="No (32 GB+ Mac)",
+        steps=4,
+        default_guidance_scale=1.0,
+        identity_cos_est=96.8,
+        eta_4090_s="~18s",
+        eta_4080_s="~24s",
+        eta_m1_pro_s="N/A (Needs 32 GB)",
+        best_for="Higher-capacity 9B Portrait Gen & Realism_Engine_V2 LoRA",
+        capabilities=["Portrait Gen", "AI Edit", "Skin Realism", "Sigma-Lie", "ID Lock"],
+        pipeline_type="flux2_klein",
+        ignore_patterns=["flux-2-klein-*.safetensors"],
+        description="9B FLUX.2 klein (non-commercial) with automatic 8-bit transformer + 4-bit text encoder so it runs cleanly inside 16 GB RTX 4080/4090 VRAM.",
+    )
+
+    def load(self, progress_cb: Optional[Callable[[str, int, str], None]] = None) -> None:
+        import torch
+        from diffusers import BitsAndBytesConfig as DiffBnB
+        from diffusers import Flux2KleinPipeline, Flux2Transformer2DModel
+        from transformers import AutoModelForCausalLM
+        from transformers import BitsAndBytesConfig as TfBnB
+
+        configure_hf_env()
+        dev = detect_device_info()
+        if progress_cb:
+            progress_cb("loading", 25, f"Loading FLUX.2 klein 9B (8-bit/4-bit) on {dev['name']}...")
+
+        if dev["backend"] == "cuda" and dev.get("vram_total_mib", 0) <= 26000:
+            tf = Flux2Transformer2DModel.from_pretrained(
+                self.spec.repo_id,
+                subfolder="transformer",
+                quantization_config=DiffBnB(load_in_8bit=True),
+                dtype=torch.bfloat16,
+            )
+            te = AutoModelForCausalLM.from_pretrained(
+                self.spec.repo_id,
+                subfolder="text_encoder",
+                quantization_config=TfBnB(
+                    load_in_4bit=True,
+                    bnb_4bit_quant_type="nf4",
+                    bnb_4bit_compute_dtype=torch.bfloat16,
+                    bnb_4bit_use_double_quant=True,
+                ),
+                dtype=torch.bfloat16,
+            )
+            self.pipe = Flux2KleinPipeline.from_pretrained(
+                self.spec.repo_id,
+                transformer=tf,
+                text_encoder=te,
+                dtype=torch.bfloat16,
+            )
+            self.pipe.enable_model_cpu_offload()
+        else:
+            super().load(progress_cb=progress_cb)
+
+
+class QwenImage21TurboEngine(BaseSkinEngine):
+    spec = ModelSpec(
+        key="qwen_image_21_turbo",
+        label="Qwen-Image-2.1-Turbo (8-step Ref Selfie)",
+        repo_id="Qwen/Qwen-Image-2.1-Turbo",
+        role="skin",
+        license="Qwen Research",
+        est_gb=30.3,
+        recommended=False,
+        default=False,
+        supports_expand=False,
+        supports_portrait=True,
+        supports_edit=True,
+        supports_sigma_lie=False,
+        supports_id_guidance=False,
+        vram_gb_est=13.5,
+        mac_16gb_fit="No (32 GB+ Mac)",
+        steps=8,
+        default_guidance_scale=1.0,
+        identity_cos_est=95.0,
+        eta_4090_s="~16s",
+        eta_4080_s="~24s",
+        eta_m1_pro_s="N/A (Needs 32 GB)",
+        best_for="Vision-LLM conditioned Portrait Gen & Multi-Ref AI Edit",
+        capabilities=["Portrait Gen", "AI Edit", "Skin Realism"],
+        pipeline_type="qwen_image_21",
+        description="Qwen-Image-2.1-Turbo (8 steps, Qwen3-VL vision encoder, Research license). Loads 4-bit text encoder + BF16 transformer for 16 GB RTX GPUs.",
+    )
+
+    def load(self, progress_cb: Optional[Callable[[str, int, str], None]] = None) -> None:
+        import torch
+        from diffusers import QwenImage21Pipeline
+        from transformers import AutoModelForImageTextToText
+        from transformers import BitsAndBytesConfig as TfBnB
+
+        configure_hf_env()
+        dev = detect_device_info()
+        if progress_cb:
+            progress_cb("loading", 25, f"Loading Qwen-Image-2.1-Turbo on {dev['name']}...")
+
+        if dev["backend"] == "cuda":
+            te = AutoModelForImageTextToText.from_pretrained(
+                self.spec.repo_id,
+                subfolder="text_encoder",
+                quantization_config=TfBnB(
+                    load_in_4bit=True,
+                    bnb_4bit_quant_type="nf4",
+                    bnb_4bit_compute_dtype=torch.bfloat16,
+                    bnb_4bit_use_double_quant=True,
+                ),
+                dtype=torch.bfloat16,
+            )
+            self.pipe = QwenImage21Pipeline.from_pretrained(
+                self.spec.repo_id,
+                text_encoder=te,
+                dtype=torch.bfloat16,
+            )
+            self.pipe.enable_model_cpu_offload()
+        else:
+            dtype = torch.bfloat16 if dev["backend"] == "mps" else torch.float32
+            self.pipe = QwenImage21Pipeline.from_pretrained(self.spec.repo_id, dtype=dtype)
+            self.pipe.to(dev["backend"] if dev["backend"] == "mps" else "cpu")
+
+    def _make_generator(self, seed: int):
+        import torch
+
+        dev = detect_device_info()["backend"]
+        return torch.Generator(device="cuda" if dev == "cuda" else "cpu").manual_seed(int(seed))
+
+    def diffuse_portrait(
+        self,
+        ref_pil: Optional[Image.Image],
+        prompt: str,
+        width: int = 832,
+        height: int = 1104,
+        steps: int = 8,
+        seed: int = 42,
+        step_cb: Optional[Callable[[int, int], None]] = None,
+        **_extra: Any,
+    ) -> Image.Image:
+        assert self.pipe is not None
+        w = _snap16(width, lo=512, hi=1408)
+        h = _snap16(height, lo=512, hi=1408)
+
         def _cb(_pipe, step_idx, _t, kwargs):
             if step_cb:
-                step_cb(step_idx + 1, eff_steps)
+                step_cb(step_idx + 1, 8)
+            return kwargs
+
+        call_kwargs: Dict[str, Any] = {
+            "prompt": (prompt or "").strip(),
+            "width": w,
+            "height": h,
+            "true_cfg_scale": 1.0,
+            "use_kv_cache": True,
+            "generator": self._make_generator(seed),
+            "callback_on_step_end": _cb if step_cb else None,
+        }
+        if ref_pil is not None:
+            rgb = ref_pil.convert("RGB")
+            rgb.thumbnail((1024, 1024), Image.LANCZOS)
+            call_kwargs["image"] = [rgb]
+        return self.pipe(**call_kwargs).images[0]
+
+    def diffuse_edit(
+        self,
+        src_pil: Image.Image,
+        prompt: str,
+        ref2_pil: Optional[Image.Image] = None,
+        steps: int = 8,
+        seed: int = 42,
+        max_side: int = 1024,
+        step_cb: Optional[Callable[[int, int], None]] = None,
+        **_extra: Any,
+    ) -> Image.Image:
+        assert self.pipe is not None
+        rgb = src_pil.convert("RGB")
+        w, h = fit_work_dims(rgb.width, rgb.height, max_side=max_side)
+        imgs = [rgb.resize((w, h), Image.LANCZOS)]
+        if ref2_pil is not None:
+            r2 = ref2_pil.convert("RGB")
+            r2.thumbnail((max_side, max_side), Image.LANCZOS)
+            imgs.append(r2)
+
+        def _cb(_pipe, step_idx, _t, kwargs):
+            if step_cb:
+                step_cb(step_idx + 1, 8)
             return kwargs
 
         return self.pipe(
-            image=images,
-            prompt=eff_prompt,
+            image=imgs,
+            prompt=(prompt or "").strip(),
             width=w,
             height=h,
-            num_inference_steps=eff_steps,
-            guidance_scale=1.0,
+            true_cfg_scale=1.0,
+            use_kv_cache=True,
             generator=self._make_generator(seed),
             callback_on_step_end=_cb if step_cb else None,
         ).images[0]
+
+    def diffuse_skin(
+        self,
+        crop_pil: Image.Image,
+        strength: float,
+        realism: float,
+        mode: str,
+        seed: int = 42,
+        step_cb: Optional[Callable[[int, int], None]] = None,
+        **_extra: Any,
+    ) -> Image.Image:
+        base_prompt = SKIN_PROMPTS.get(mode, SKIN_PROMPTS["standard"])
+        prompt = f"Keep the exact same person, pose, lighting, and framing. Apply authentic natural skin pores: {base_prompt}."
+        return self.diffuse_edit(crop_pil, prompt=prompt, seed=seed, max_side=max(crop_pil.size), step_cb=step_cb)
 
 
 class RealVisXLEngine(BaseSkinEngine):
@@ -541,6 +1003,9 @@ OUTPAINT_LORA_SPEC = ModelSpec(
 
 ENGINE_CLASSES: Dict[str, type[BaseSkinEngine]] = {
     Flux2KleinEngine.spec.key: Flux2KleinEngine,
+    Flux2KleinBaseEngine.spec.key: Flux2KleinBaseEngine,
+    Flux2Klein9BEngine.spec.key: Flux2Klein9BEngine,
+    QwenImage21TurboEngine.spec.key: QwenImage21TurboEngine,
     RealVisXLEngine.spec.key: RealVisXLEngine,
 }
 
@@ -589,7 +1054,14 @@ def load_custom_models() -> None:
     for item in _load_custom_entries():
         try:
             key = str(item["key"])
-            if key in ("flux2_klein", "realvisxl", "flux2_klein_outpaint"):
+            if key in (
+                "flux2_klein",
+                "flux2_klein_base",
+                "flux2_klein_9b",
+                "qwen_image_21_turbo",
+                "realvisxl",
+                "flux2_klein_outpaint",
+            ):
                 continue
             ptype = str(item.get("pipeline_type") or "sdxl_img2img")
             if ptype not in ("flux2_klein", "sdxl_img2img"):
@@ -702,9 +1174,14 @@ def list_models_status() -> List[Dict[str, Any]]:
                 "default": sp.default,
                 "parent_key": sp.parent_key,
                 "supports_expand": sp.supports_expand,
+                "supports_portrait": sp.supports_portrait,
+                "supports_edit": sp.supports_edit,
+                "supports_sigma_lie": sp.supports_sigma_lie,
+                "supports_id_guidance": sp.supports_id_guidance,
                 "vram_gb_est": sp.vram_gb_est,
                 "mac_16gb_fit": sp.mac_16gb_fit,
                 "steps": sp.steps,
+                "default_guidance_scale": sp.default_guidance_scale,
                 "identity_cos_est": sp.identity_cos_est,
                 "eta_4090_s": sp.eta_4090_s,
                 "eta_4080_s": sp.eta_4080_s,

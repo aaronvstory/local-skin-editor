@@ -46,6 +46,7 @@ from engine.expand_pipeline import (
     compute_expand_padding,
     seamless_paste_original,
 )
+from engine.loras import import_local_lora, list_loras
 from engine.prompts_store import (
     load_prompts,
     reset_prompt_slots,
@@ -260,8 +261,20 @@ class SkinEnhanceReq(BaseModel):
     realism: float = Field(default=1.3, ge=0.5, le=3.0)
     texture: float = Field(default=0.37, ge=0.0, le=1.0)
     seed: int = 42
+    steps: Optional[int] = Field(default=None, ge=2, le=40)
+    sigma_lie_enabled: bool = True
+    sigma_lie_factor: float = Field(default=-0.05, ge=-0.15, le=0.10)
+    id_guidance_enabled: bool = True
+    id_guidance_strength: float = Field(default=0.25, ge=0.0, le=0.65)
+    id_guidance_end: float = Field(default=0.75, ge=0.25, le=0.95)
+    lora_id: Optional[str] = None
+    lora_scale: float = Field(default=0.75, ge=0.0, le=1.5)
     locked: Optional[List[str]] = None
     output_format: str = "PNG"
+
+
+class LoraImportReq(BaseModel):
+    path: str
 
 
 class RecompositeReq(BaseModel):
@@ -307,9 +320,13 @@ class PortraitGenReq(BaseModel):
     aspect: str = "3:4"
     width: Optional[int] = Field(default=None, ge=512, le=1408)
     height: Optional[int] = Field(default=None, ge=512, le=1408)
-    steps: int = Field(default=4, ge=2, le=8)
+    steps: int = Field(default=4, ge=2, le=40)
     seed: int = -1
     engine: str = "flux2_klein"
+    sigma_lie_enabled: bool = False
+    sigma_lie_factor: float = Field(default=-0.04, ge=-0.15, le=0.10)
+    lora_id: Optional[str] = None
+    lora_scale: float = Field(default=0.75, ge=0.0, le=1.5)
     output_format: str = "PNG"
 
 
@@ -317,10 +334,17 @@ class EditReq(BaseModel):
     image_b64: str
     ref_image_b64: Optional[str] = None
     prompt: str
-    steps: int = Field(default=4, ge=2, le=8)
+    steps: int = Field(default=4, ge=2, le=40)
     seed: int = -1
     max_side: int = Field(default=1024, ge=512, le=1408)
     engine: str = "flux2_klein"
+    sigma_lie_enabled: bool = True
+    sigma_lie_factor: float = Field(default=-0.04, ge=-0.15, le=0.10)
+    id_guidance_enabled: bool = False
+    id_guidance_strength: float = Field(default=0.20, ge=0.0, le=0.65)
+    id_guidance_end: float = Field(default=0.75, ge=0.25, le=0.95)
+    lora_id: Optional[str] = None
+    lora_scale: float = Field(default=0.75, ge=0.0, le=1.5)
     output_format: str = "PNG"
 
 
@@ -332,7 +356,7 @@ def health() -> Dict[str, Any]:
     demo_path = ROOT_DIR / "enhancor-samples" / "source.jpg"
     return {
         "status": "ok",
-        "version": "1.3.1",
+        "version": "1.4.0",
         "busy": RUNTIME.busy,
         "loaded_engine": RUNTIME.loaded_key,
         "idle_unload_s": RUNTIME.idle_unload_s,
@@ -366,9 +390,24 @@ def demo_portrait() -> Dict[str, Any]:
 def get_models() -> Dict[str, Any]:
     return {
         "models": list_models_status(),
+        "loras": list_loras(),
         "loaded_engine": RUNTIME.loaded_key,
         "download": RUNTIME.downloader.status(),
     }
+
+
+@app.get("/v1/loras")
+def get_loras() -> Dict[str, Any]:
+    return {"loras": list_loras()}
+
+
+@app.post("/v1/loras/import")
+def api_import_lora(req: LoraImportReq) -> Dict[str, Any]:
+    try:
+        item = import_local_lora(req.path)
+        return {"status": "imported", "lora": item, "loras": list_loras()}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.post("/v1/models/download")
@@ -494,7 +533,22 @@ def _run_skin_sync(req: SkinEnhanceReq, job_id: str) -> Dict[str, Any]:
             emit("diffusing", 35, f"Running {spec.label} on local GPU...")
             st = strength_for(req.realism, req.mode)
             t0 = time.perf_counter()
-            diff_pil = eng.diffuse_skin(pil_crop, st, req.realism, req.mode, seed=req.seed, step_cb=_step)
+            diff_pil = eng.diffuse_skin(
+                pil_crop,
+                st,
+                req.realism,
+                req.mode,
+                seed=req.seed,
+                step_cb=_step,
+                sigma_lie_enabled=req.sigma_lie_enabled,
+                sigma_lie_factor=req.sigma_lie_factor,
+                id_guidance_enabled=req.id_guidance_enabled,
+                id_guidance_strength=req.id_guidance_strength,
+                id_guidance_end=req.id_guidance_end,
+                lora_id=req.lora_id,
+                lora_scale=req.lora_scale,
+                steps=req.steps,
+            )
             diff_u8 = np.array(diff_pil.convert("RGB"))
             if diff_u8.shape[:2] != (S, S):
                 diff_u8 = cv2.resize(diff_u8, (S, S), interpolation=cv2.INTER_LANCZOS4)
@@ -541,6 +595,11 @@ def _run_skin_sync(req: SkinEnhanceReq, job_id: str) -> Dict[str, Any]:
                 "mode": req.mode,
                 "realism": req.realism,
                 "texture": req.texture,
+                "sigma_lie_enabled": req.sigma_lie_enabled,
+                "sigma_lie_factor": req.sigma_lie_factor,
+                "id_guidance_enabled": req.id_guidance_enabled,
+                "id_guidance_strength": req.id_guidance_strength,
+                "lora_id": req.lora_id,
                 "locked": sorted(locked),
                 "warm_s": warm_s,
                 "recomp_ms": recomp_ms,
@@ -749,7 +808,7 @@ def _run_portrait_sync(req: PortraitGenReq, job_id: str) -> Dict[str, Any]:
         )
 
     spec = get_model_spec(req.engine)
-    if spec is None or spec.pipeline_type != "flux2_klein":
+    if spec is None or not spec.supports_portrait:
         raise HTTPException(
             status_code=400,
             detail=f"Engine {req.engine} does not support local portrait generation.",
@@ -794,6 +853,10 @@ def _run_portrait_sync(req: PortraitGenReq, job_id: str) -> Dict[str, Any]:
                 steps=req.steps,
                 seed=eff_seed,
                 step_cb=_step,
+                sigma_lie_enabled=req.sigma_lie_enabled,
+                sigma_lie_factor=req.sigma_lie_factor,
+                lora_id=req.lora_id,
+                lora_scale=req.lora_scale,
             )
             out_u8 = np.array(out_pil.convert("RGB"))
             warm_s = round(time.perf_counter() - t0, 1)
@@ -846,7 +909,7 @@ def _run_edit_sync(req: EditReq, job_id: str) -> Dict[str, Any]:
         )
 
     spec = get_model_spec(req.engine)
-    if spec is None or spec.pipeline_type != "flux2_klein":
+    if spec is None or not spec.supports_edit:
         raise HTTPException(
             status_code=400,
             detail=f"Engine {req.engine} does not support local AI editing.",
@@ -887,6 +950,13 @@ def _run_edit_sync(req: EditReq, job_id: str) -> Dict[str, Any]:
                 seed=eff_seed,
                 max_side=req.max_side,
                 step_cb=_step,
+                sigma_lie_enabled=req.sigma_lie_enabled,
+                sigma_lie_factor=req.sigma_lie_factor,
+                id_guidance_enabled=req.id_guidance_enabled,
+                id_guidance_strength=req.id_guidance_strength,
+                id_guidance_end=req.id_guidance_end,
+                lora_id=req.lora_id,
+                lora_scale=req.lora_scale,
             )
             out_u8 = np.array(out_pil.convert("RGB"))
             warm_s = round(time.perf_counter() - t0, 1)
