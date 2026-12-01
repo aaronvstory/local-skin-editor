@@ -35,6 +35,7 @@ from engine.loras import resolve_lora_spec
 from engine.settings import configure_hf_env, data_home
 
 QUANTIZE_BITS = 4
+MLX_CACHE_LIMIT_BYTES = 1000**3
 OUTPAINT_ROLE = "outpaint"
 MAC_BACKEND_ENV = "LOCAL_SKIN_MAC_BACKEND"  # "torch" forces the PyTorch MPS path
 
@@ -108,6 +109,13 @@ class _StepProgress:
         if self.step_cb is not None:
             self.step_cb(int(t) + 1, self.total)
 
+    def call_after_loop(self, **_kwargs: Any) -> None:
+        # Without this MLX keeps every freed buffer of the run cached (12-13 GB footprint measured).
+        import mlx.core as mx
+
+        gc.collect()
+        mx.clear_cache()
+
 
 class MlxKleinEngine(Flux2KleinEngine):
     spec = dataclasses.replace(
@@ -136,9 +144,12 @@ class MlxKleinEngine(Flux2KleinEngine):
         from mflux.models.common.config.model_config import ModelConfig
         from mflux.models.flux2.variants import Flux2KleinEdit
 
+        import mlx.core as mx
+
         configure_hf_env()
         if progress_cb:
             progress_cb("loading", 25, f"Loading {self.spec.label} (quantizing to {QUANTIZE_BITS}-bit)...")
+        mx.set_cache_limit(MLX_CACHE_LIMIT_BYTES)  # same cap mflux's own --low-ram uses
         self.model = Flux2KleinEdit(
             model_config=ModelConfig.flux2_klein_4b(),
             quantize=QUANTIZE_BITS,
