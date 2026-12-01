@@ -129,7 +129,7 @@ def _load_prompts_locked() -> Dict[str, List[Dict[str, Any]]]:
         rev = raw.get("defaults_rev", 1)
         if not isinstance(rev, int) or isinstance(rev, bool):
             rev = 1  # hand-edited or corrupt; also keeps the backup filename safe
-        if rev != DEFAULTS_REV:
+        if rev < DEFAULTS_REV:  # a newer file (opened by an older build) is left alone
             try:
                 return _migrate(p, raw, rev)
             except OSError:

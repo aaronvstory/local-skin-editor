@@ -162,3 +162,13 @@ def test_mps_readout_failure_never_changes_backend():
 
     assert _mps_used_mib(_Boom) == 0
     assert _mps_used_mib(_Ok) == 3072
+
+
+def test_newer_rev_file_is_not_downgrade_reseeded(store: Path):
+    newer = {"defaults_rev": ps.DEFAULTS_REV + 1, "portrait_slots": [{"slot": 1, "title": "Future", "prompt": "from newer build"}]}
+    store.write_text(json.dumps(newer), encoding="utf-8")
+
+    data = ps.load_prompts()
+
+    assert data["portrait_slots"][0]["prompt"] == "from newer build"
+    assert not list(store.parent.glob("*.bak-rev*"))
