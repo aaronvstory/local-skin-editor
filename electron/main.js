@@ -496,6 +496,8 @@ ipcMain.handle("setup:install-runtime", async () => {
         "fastapi>=0.115.0",
         "uvicorn[standard]>=0.32.0",
         "python-multipart>=0.0.12",
+        // Apple Silicon runs klein through MLX 4-bit (engine/mlx_klein.py); keep in sync with requirements.txt.
+        ...(process.platform === "darwin" && process.arch === "arm64" ? ["mflux>=0.24.0,<0.25"] : []),
       ],
       {},
       (line) => emit(null, null, line)

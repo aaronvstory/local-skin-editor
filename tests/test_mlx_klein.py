@@ -84,6 +84,35 @@ def test_normalize_lora_keys_rewrites_dotted_peft_names(tmp_path: Path):
     assert normalize_lora_keys(str(src), tmp_path / "cache") == out  # cached, not rewritten
 
 
+def test_normalize_lora_keys_handles_bf16_and_reuses_cache(tmp_path: Path):
+    mx = pytest.importorskip("mlx.core")
+    from engine.mlx_klein import normalize_lora_keys
+
+    src = tmp_path / "bf16.safetensors"
+    mx.save_safetensors(str(src), {"transformer.transformer_blocks.0.attn.to_q.lora.down.weight": mx.ones((4, 8), dtype=mx.bfloat16)})
+
+    out = normalize_lora_keys(str(src), tmp_path / "cache")
+
+    loaded = mx.load(out)
+    assert list(loaded) == ["transformer.transformer_blocks.0.attn.to_q.lora_A.weight"]
+    assert loaded["transformer.transformer_blocks.0.attn.to_q.lora_A.weight"].dtype == mx.bfloat16
+    assert normalize_lora_keys(str(src), tmp_path / "cache") == out
+
+
+def test_normalize_lora_keys_rejects_colliding_keys(tmp_path: Path):
+    mx = pytest.importorskip("mlx.core")
+    from engine.mlx_klein import normalize_lora_keys
+
+    src = tmp_path / "dup.safetensors"
+    mx.save_safetensors(str(src), {
+        "blk.0.attn.to_k.lora.down.weight": mx.ones((2, 2)),
+        "blk.0.attn.to_k.lora_A.weight": mx.zeros((2, 2)),
+    })
+
+    with pytest.raises(ValueError, match="collide"):
+        normalize_lora_keys(str(src), tmp_path / "cache")
+
+
 def test_normalize_lora_keys_leaves_clean_files_alone(tmp_path: Path):
     pytest.importorskip("safetensors")
     from safetensors.numpy import save_file
@@ -117,10 +146,49 @@ def test_set_lora_scales_activates_one_role_only():
             self.layer = FusedLoRALinear(base_linear=base, loras=[a, b])
 
     t = _T()
-    assert set_lora_scales(t, "outpaint", 1.1) == 2
+    assert set_lora_scales(t, "outpaint", 1.1) == 1
     assert (a.scale, b.scale) == (1.1, 0.0)
-    set_lora_scales(t, None, 0.75)
+    assert set_lora_scales(t, None, 0.75) == 0
     assert (a.scale, b.scale) == (0.0, 0.0)
+
+
+def test_set_lora_scales_keeps_lokr_alpha_factor():
+    pytest.importorskip("mflux")
+    from mlx import nn
+
+    from engine.mlx_klein import set_lora_scales
+    from mflux.models.common.lora.layer.linear_lora_layer import LoRALinear
+
+    layer = LoRALinear.from_linear(nn.Linear(8, 8), r=2, scale=0.5)
+    layer._mflux_lora_role = "lokr"
+    layer._lsk_base_scale = 0.5  # alpha factor recorded at load (loaded at scale 1)
+
+    class _T(nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.layer = layer
+
+    set_lora_scales(_T(), "lokr", 0.8)
+    assert layer.scale == pytest.approx(0.4)
+
+
+def test_registry_registers_mlx_engine_only_when_available(monkeypatch: pytest.MonkeyPatch):
+    import engine.mlx_klein as mk
+    from engine.registry import ENGINE_CLASSES, Flux2KleinEngine
+
+    expected = mk.MlxKleinEngine if mk.mlx_backend_available() else Flux2KleinEngine
+    assert ENGINE_CLASSES["flux2_klein"] is expected
+    monkeypatch.setenv(mk.MAC_BACKEND_ENV, "torch")
+    assert mk.mlx_backend_available() is False
+
+
+def test_importing_mlx_klein_first_has_no_circular_import():
+    import subprocess
+    import sys
+
+    code = "import engine.mlx_klein as m; import engine.registry as r; print(r.ENGINE_CLASSES['flux2_klein'].__name__)"
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=Path(__file__).resolve().parents[1])
+    assert out.returncode == 0, out.stderr[-400:]
 
 
 def test_mlx_spec_hides_cuda_only_features():

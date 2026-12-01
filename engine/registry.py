@@ -880,12 +880,6 @@ def list_models_status() -> List[Dict[str, Any]]:
 load_custom_models()
 
 
-def _use_mlx_klein_on_apple_silicon() -> None:
-    # Late import: engine.mlx_klein subclasses Flux2KleinEngine from this module.
-    from engine.mlx_klein import MlxKleinEngine, mlx_backend_available
-
-    if mlx_backend_available():
-        register_engine(MlxKleinEngine)
-
-
-_use_mlx_klein_on_apple_silicon()
+# Last line on purpose: engine.mlx_klein subclasses Flux2KleinEngine and registers itself over
+# flux2_klein on Apple Silicon. A plain module import also tolerates mlx_klein being imported first.
+import engine.mlx_klein  # noqa: E402,F401

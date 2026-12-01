@@ -33,6 +33,14 @@ export default function ResearchControls({
   const supportsSigma = curSpec ? curSpec.supports_sigma_lie !== false : true;
   const supportsId = (mode === "skin" || mode === "edit") && (curSpec ? curSpec.supports_id_guidance !== false : true);
   const supportsLora = curSpec ? curSpec.pipeline_type === "flux2_klein" : true;
+  // Say so when the engine lacks Sigma-Lie / ID Lock (MLX on Mac), in Simple and Advanced mode.
+  const unsupportedNote =
+    curSpec && (mode === "skin" || mode === "edit") && (!supportsSigma || !supportsId) ? (
+      <p className="text-[10.5px] leading-snug text-[#8f897d]">
+        {[!supportsSigma && "Sigma-Lie", !supportsId && "ID Lock"].filter(Boolean).join(" and ")} off:{" "}
+        {curSpec.label} does not support {!supportsSigma && !supportsId ? "them" : "it"}.
+      </p>
+    ) : null;
 
   // Pick the best installed detail LoRA compatible with the active model (for Crisp Pores preset)
   const preferredDetailLora =
@@ -116,6 +124,8 @@ export default function ResearchControls({
             ["camera", "Real Camera", "Candid natural smartphone look"],
             ["strict", "Strict Identity", "Hold reference facial geometry tighter"],
           ];
+    // These two presets only change ID Lock settings; offer them only where ID Lock runs.
+    const shownPresets = presetList.filter(([key]) => supportsId || (key !== "fidelity" && key !== "strict"));
 
     return (
       <div className="flex flex-col gap-2.5 p-4">
@@ -131,8 +141,8 @@ export default function ResearchControls({
           )}
         </div>
 
-        <div className={`grid gap-1.5 ${presetList.length === 3 ? "grid-cols-3" : "grid-cols-2"}`}>
-          {presetList.map(([k, lbl, tip]) => {
+        <div className={`grid gap-1.5 ${shownPresets.length === 3 ? "grid-cols-3" : "grid-cols-2"}`}>
+          {shownPresets.map(([k, lbl, tip]) => {
             const active = activeSimplePreset === k;
             return (
               <button
@@ -165,6 +175,7 @@ export default function ResearchControls({
             <ChevronRight className="h-3 w-3 shrink-0" />
           </button>
         )}
+        {unsupportedNote}
       </div>
     );
   }
@@ -319,12 +330,7 @@ export default function ResearchControls({
         </div>
       )}
 
-      {curSpec && (mode === "skin" || mode === "edit") && (!supportsSigma || !supportsId) && (
-        <p className="text-[10.5px] leading-snug text-[#8f897d]">
-          {[!supportsSigma && "Sigma-Lie", !supportsId && "ID Lock"].filter(Boolean).join(" and ")} off:{" "}
-          {curSpec.label} does not support {!supportsSigma && !supportsId ? "them" : "it"}.
-        </p>
-      )}
+      {unsupportedNote}
 
       {/* Optional LoRA Adapter Selector + Local .safetensors Import */}
       {supportsLora && (
