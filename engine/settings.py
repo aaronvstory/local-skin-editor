@@ -120,7 +120,7 @@ def detect_device_info() -> Dict[str, Any]:
                     "backend": "mps",
                     "available": True,
                     "name": f"Apple Silicon MPS ({platform.machine()})",
-                    "vram_used_mib": 0,
+                    "vram_used_mib": round(torch.mps.driver_allocated_memory() / (1024**2)),
                     "vram_total_mib": total_mib,
                 }
             )
