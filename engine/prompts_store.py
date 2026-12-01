@@ -1,7 +1,7 @@
-"""Persistent editable prompt slots for Portrait Gen and AI Edit workspaces.
+"""Persistent editable prompt slots for the AI Edit workspace.
 
-Pre-seeded with the real selfie & AI Studio prompts from selfie-gen-ultimate so users
-can immediately run local FLUX.2 klein 4B generations and customize/save any slot.
+Pre-seeded with the real AI Studio presets from selfie-gen-ultimate so users
+can immediately run local FLUX.2 klein 4B edits and customize/save any slot.
 """
 
 from __future__ import annotations
@@ -25,7 +25,6 @@ _WILDCARD_RE = re.compile(r"\{([^{}]*\|[^{}]*)\}")
 # Generated from selfie-gen-ultimate by scripts/import_sgu_prompts.py, which bumps "rev" on any change.
 _DEFAULTS = json.loads((Path(__file__).with_name("default_prompts.json")).read_text(encoding="utf-8"))
 DEFAULTS_REV: int = _DEFAULTS["rev"]
-DEFAULT_PORTRAIT_SLOTS: List[Dict[str, Any]] = _DEFAULTS["portrait_slots"]
 DEFAULT_EDIT_SLOTS: List[Dict[str, Any]] = _DEFAULTS["edit_slots"]
 _LEGACY_DEFAULT_SHA256 = frozenset(
     json.loads((Path(__file__).with_name("legacy_default_prompts.json")).read_text(encoding="utf-8"))["rev1_sha256"]
@@ -40,7 +39,6 @@ def _prompts_path() -> Path:
 
 def _defaults_payload() -> Dict[str, List[Dict[str, Any]]]:
     return {
-        "portrait_slots": copy.deepcopy(DEFAULT_PORTRAIT_SLOTS),
         "edit_slots": copy.deepcopy(DEFAULT_EDIT_SLOTS),
     }
 
@@ -77,20 +75,23 @@ def _slot_sha256(item: Dict[str, Any]) -> str:
     return hashlib.sha256(f"{item.get('title', '')}\n{item.get('prompt', '')}".encode("utf-8")).hexdigest()
 
 
-def _is_user_edited(item: Dict[str, Any]) -> bool:
-    # Files written before defaults_rev carry no "edited" flag; a slot that is not one of
-    # the old shipped defaults was customised by the user.
-    return bool(item.get("edited")) or _slot_sha256(item) not in _LEGACY_DEFAULT_SHA256
+def _is_user_edited(item: Dict[str, Any], *, rev: int = 1) -> bool:
+    # Files written at rev 1 (before defaults_rev existed) carry no "edited" flag; a rev-1
+    # slot that is not one of the old shipped defaults was customised by the user.
+    # From rev 2 onward every user edit sets "edited": True explicitly.
+    if item.get("edited"):
+        return True
+    return rev < 2 and _slot_sha256(item) not in _LEGACY_DEFAULT_SHA256
 
 
 def _reseed_unedited(
-    raw: Any, defaults: List[Dict[str, Any]]
+    raw: Any, defaults: List[Dict[str, Any]], *, rev: int = 1
 ) -> List[Dict[str, Any]]:
     """Keep slots the user customised (flagged as edited); replace every other slot with the new defaults."""
     kept = []
     if isinstance(raw, list):
         for item in raw:
-            if isinstance(item, dict) and _is_user_edited(item):
+            if isinstance(item, dict) and _is_user_edited(item, rev=rev):
                 kept.append({**item, "edited": True})
     return _normalize_slot_list(kept, defaults)
 
@@ -100,8 +101,7 @@ def _migrate(p: Path, raw: Dict[str, Any], rev: Any) -> Dict[str, List[Dict[str,
     if not backup.exists():  # the first backup is the only pre-upgrade copy; never overwrite it
         shutil.copy2(p, backup)
     data = {
-        "portrait_slots": _reseed_unedited(raw.get("portrait_slots"), DEFAULT_PORTRAIT_SLOTS),
-        "edit_slots": _reseed_unedited(raw.get("edit_slots"), DEFAULT_EDIT_SLOTS),
+        "edit_slots": _reseed_unedited(raw.get("edit_slots"), DEFAULT_EDIT_SLOTS, rev=int(rev)),
     }
     save_prompts_payload(data)
     return data
@@ -135,9 +135,6 @@ def _load_prompts_locked() -> Dict[str, List[Dict[str, Any]]]:
             except OSError:
                 pass  # backup or write failed: serve the user's slots unmigrated, write nothing
         return {
-            "portrait_slots": _normalize_slot_list(
-                raw.get("portrait_slots"), DEFAULT_PORTRAIT_SLOTS
-            ),
             "edit_slots": _normalize_slot_list(
                 raw.get("edit_slots"), DEFAULT_EDIT_SLOTS
             ),
@@ -159,14 +156,14 @@ def save_prompts_payload(data: Dict[str, List[Dict[str, Any]]]) -> None:
 def save_prompt_slot(
     *, kind: str, slot: int, title: str, prompt: str
 ) -> Dict[str, List[Dict[str, Any]]]:
-    """Update one portrait or edit slot (1..10) and persist atomically."""
-    if kind not in ("portrait", "edit"):
-        raise ValueError("kind must be 'portrait' or 'edit'")
+    """Update one edit slot (1..10) and persist atomically."""
+    if kind != "edit":
+        raise ValueError("kind must be 'edit'")
     slot_i = int(slot)
     if not (1 <= slot_i <= 10):
         raise ValueError("slot must be between 1 and 10")
-    key = "portrait_slots" if kind == "portrait" else "edit_slots"
-    defaults = DEFAULT_PORTRAIT_SLOTS if kind == "portrait" else DEFAULT_EDIT_SLOTS
+    key = "edit_slots"
+    defaults = DEFAULT_EDIT_SLOTS
     default_entry = next(d for d in defaults if d["slot"] == slot_i)
     clean_title = (title or "").strip()[:80] or f"Slot {slot_i}"
     clean_prompt = str(prompt or "")
@@ -189,7 +186,7 @@ def save_prompt_slot(
 def reset_prompt_slots(
     *, kind: str, slot: Optional[int] = None
 ) -> Dict[str, List[Dict[str, Any]]]:
-    """Reset one slot or all 10 slots of kind back to selfie-gen-ultimate defaults."""
+    """Reset one slot or all 10 edit slots back to selfie-gen-ultimate defaults."""
     with _LOCK:
         return _reset_prompt_slots_locked(kind=kind, slot=slot)
 
@@ -197,11 +194,11 @@ def reset_prompt_slots(
 def _reset_prompt_slots_locked(
     *, kind: str, slot: Optional[int] = None
 ) -> Dict[str, List[Dict[str, Any]]]:
-    if kind not in ("portrait", "edit"):
-        raise ValueError("kind must be 'portrait' or 'edit'")
+    if kind != "edit":
+        raise ValueError("kind must be 'edit'")
     data = load_prompts()
-    key = "portrait_slots" if kind == "portrait" else "edit_slots"
-    defaults = DEFAULT_PORTRAIT_SLOTS if kind == "portrait" else DEFAULT_EDIT_SLOTS
+    key = "edit_slots"
+    defaults = DEFAULT_EDIT_SLOTS
     if slot is None:
         data[key] = copy.deepcopy(defaults)
     else:

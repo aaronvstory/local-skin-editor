@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from "react";
 
 const MODE_HEADLINES = {
-  portrait: "Generating Portrait",
   edit: "Applying AI Edit",
   expand: "Expanding Canvas",
   skin: "Synthesizing Natural Skin",

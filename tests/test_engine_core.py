@@ -76,7 +76,13 @@ def test_fastapi_health_models_and_pna_cors():
     assert r.status_code == 200
     body = r.json()
     assert body["status"] == "ok"
-    assert body["version"].startswith("1.4.")
+    import json
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    pkg_ver = json.loads((root / "electron" / "package.json").read_text(encoding="utf-8"))["version"]
+    build_ver = json.loads((root / "electron" / "build-info.json").read_text(encoding="utf-8"))["version"]
+    assert body["version"] == pkg_ver == build_ver
     assert body["loaded_engine"] is None  # Zero preload on startup!
     assert len(body["classes"]) == 19
 
@@ -133,23 +139,30 @@ def test_prompts_store_api_and_wildcards(tmp_path, monkeypatch):
     r = client.get("/v1/prompts")
     assert r.status_code == 200
     body = r.json()
-    assert len(body["portrait_slots"]) == 10
+    assert "portrait_slots" not in body
     assert len(body["edit_slots"]) == 10
-    assert "parked car" in body["portrait_slots"][0]["prompt"].lower()
     assert "natural skin" in body["edit_slots"][0]["title"].lower()
+
+    bad_kind = client.post(
+        "/v1/prompts/save",
+        json={"kind": "portrait", "slot": 1, "title": "Old", "prompt": "disallowed"},
+    )
+    assert bad_kind.status_code == 400
+    assert client.post("/v1/prompts/reset", json={"kind": "portrait", "slot": 1}).status_code == 400
+    assert client.post("/v1/prompts/reset", json={}).status_code == 422
 
     saved = client.post(
         "/v1/prompts/save",
-        json={"kind": "portrait", "slot": 2, "title": "Custom Kitchen", "prompt": "Wearing {red|blue} shirt in #Image1"},
+        json={"kind": "edit", "slot": 2, "title": "Custom Kitchen", "prompt": "Wearing {red|blue} shirt in #Image1"},
     )
     assert saved.status_code == 200
-    slot2 = next(s for s in saved.json()["portrait_slots"] if s["slot"] == 2)
+    slot2 = next(s for s in saved.json()["edit_slots"] if s["slot"] == 2)
     assert slot2["title"] == "Custom Kitchen"
     assert "{red|blue}" in slot2["prompt"]
 
-    reset = client.post("/v1/prompts/reset", json={"kind": "portrait", "slot": 2})
+    reset = client.post("/v1/prompts/reset", json={"kind": "edit", "slot": 2})
     assert reset.status_code == 200
-    slot2_reset = next(s for s in reset.json()["portrait_slots"] if s["slot"] == 2)
+    slot2_reset = next(s for s in reset.json()["edit_slots"] if s["slot"] == 2)
     assert slot2_reset["title"] != "Custom Kitchen"
 
     resolved1, picks1 = resolve_wildcards("Edit #Image1 wearing {grey|navy} {hoodie|tee} with {json.eyes}", seed=123)
@@ -160,13 +173,21 @@ def test_prompts_store_api_and_wildcards(tmp_path, monkeypatch):
     assert "{json.eyes}" in resolved1
 
 
-def test_fit_work_dims_and_portrait_edit_validation():
+def test_fit_work_dims_and_edit_validation():
     w, h = fit_work_dims(1080, 1920, max_side=1024)
     assert w % 16 == 0 and h % 16 == 0 and max(w, h) <= 1024
     client = TestClient(app)
 
-    bad_eng = client.post("/v1/portrait/generate", json={"prompt": "test", "engine": "realvisxl"})
+    removed_port = client.post("/v1/portrait/generate", json={"prompt": "test", "engine": "flux2_klein"})
+    assert removed_port.status_code == 404
+
+    bad_eng = client.post("/v1/edit", json={"image_b64": "data:image/png;base64,AA==", "prompt": "test", "engine": "realvisxl"})
     assert bad_eng.status_code == 400
+
+    for removed in ("flux2_klein_base", "flux2_klein_9b", "qwen_image_21_turbo"):
+        assert client.post("/v1/skin/enhance", json={"image_b64": "data:image/png;base64,AA==", "engine": removed}).status_code == 400
+        assert client.post("/v1/edit", json={"image_b64": "data:image/png;base64,AA==", "prompt": "x", "engine": removed}).status_code == 400
+        assert client.post("/v1/models/download", json={"model_key": removed}).status_code == 400
 
     empty_prompt = client.post("/v1/edit", json={"image_b64": "data:image/png;base64,AA==", "prompt": "   "})
     assert empty_prompt.status_code == 400
@@ -209,12 +230,16 @@ def test_v14_models_and_loras_api(tmp_path, monkeypatch):
 
     m = client.get("/v1/models").json()
     keys = {row["key"] for row in m["models"]}
-    assert {"flux2_klein", "flux2_klein_base", "flux2_klein_9b", "qwen_image_21_turbo"}.issubset(keys)
+    assert {"flux2_klein", "flux2_klein_outpaint", "realvisxl"}.issubset(keys)
+    assert "flux2_klein_base" not in keys
+    assert "flux2_klein_9b" not in keys
+    assert "qwen_image_21_turbo" not in keys
 
     lr = client.get("/v1/loras")
     assert lr.status_code == 200
     lora_ids = {x["id"] for x in lr.json()["loras"]}
-    assert {"hf_f2k_4b_consist", "hf_bfs_head_klein_4b", "hf_realism_engine_v2_9b"}.issubset(lora_ids)
+    assert "hf_f2k_4b_consist" in lora_ids
+    assert not any("bfs" in x or "_9b" in x for x in lora_ids)
     # Detail-Daemon fade_pct smoothly tapers scale at window boundaries
     assert abs(compute_sigma_lie_scale(0.75, factor=-0.10, start_pct=0.20, end_pct=0.80, fade_pct=0.10) - 0.95) < 1e-6
 
