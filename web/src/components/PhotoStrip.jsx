@@ -10,6 +10,30 @@ import {
   X,
 } from "lucide-react";
 
+// Card detail lines: what this image is, when it was made, how big it is.
+const fmtTime = (ts) => {
+  if (!ts) return "";
+  const d = new Date(ts);
+  const sameDay = d.toDateString() === new Date().toDateString();
+  const hm = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  return sameDay ? hm : `${d.toLocaleDateString([], { month: "short", day: "numeric" })} ${hm}`;
+};
+const fmtDims = (dims) => (dims ? String(dims).replace("x", "×") : "");
+// Card line: time · size. GPU seconds and the rest live in the hover tooltip (a 136 px card fits ~22 chars).
+const metaLine = (item, dims) => [fmtTime(item.createdAt), fmtDims(dims)].filter(Boolean).join(" · ");
+const tooltip = (item, dims) =>
+  [
+    item.name,
+    item.settings,
+    item.createdAt ? `Created ${new Date(item.createdAt).toLocaleString()}` : "",
+    dims ? `Size ${fmtDims(dims)} px` : "",
+    item.seconds ? `GPU ${item.seconds}s` : "",
+    item.identityCos != null ? `Identity match ${(item.identityCos * 100).toFixed(1)}%` : "",
+    item.sourcePath,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
 const KIND_BADGE = {
   source: { label: "Source", cls: "bg-white/10 text-[#e6e1d7]" },
   edit: { label: "AI Edit", cls: "bg-[#6aa8e8]/20 text-[#b7d9fb]" },
@@ -37,6 +61,7 @@ export default function PhotoStrip({
   onToggleAutoSave,
 }) {
   const [dragging, setDragging] = useState(false);
+  const [measured, setMeasured] = useState({}); // id -> "WxH" for sources (thumb = the full image)
 
   return (
     <div
@@ -135,7 +160,7 @@ export default function PhotoStrip({
 
       {/* Horizontal Filmstrip */}
       {!collapsed && (
-        <div className="studio-scroll flex h-[106px] items-center gap-2.5 overflow-x-auto border-t border-white/[0.06] px-3 py-2">
+        <div className="studio-scroll flex h-[124px] items-center gap-2.5 overflow-x-auto border-t border-white/[0.06] px-3 py-2">
           {items.length === 0 ? (
             <div className="flex w-full items-center justify-center gap-2 text-[11.5px] text-[#969084]">
               <span>Drop photos here or click Add Photos. Every generated output lands here for instant loading, saving, or 2-up comparison.</span>
@@ -145,6 +170,7 @@ export default function PhotoStrip({
               const badge = KIND_BADGE[item.kind] || KIND_BADGE.source;
               const cmpIdx = compareIds.indexOf(item.id);
               const isSelectedCmp = cmpIdx >= 0;
+              const dims = item.dims || measured[item.id];
               return (
                 <div
                   key={item.id}
@@ -152,8 +178,9 @@ export default function PhotoStrip({
                     if (compareMode) onToggleSelectCompare(item.id);
                     else onLoadItem(item);
                   }}
-                  title={`${item.name}${item.sourcePath ? `\n${item.sourcePath}` : ""}`}
-                  className={`animate-thumb-pop group relative flex h-[88px] w-[112px] shrink-0 cursor-pointer flex-col overflow-hidden rounded-lg border bg-[#161614] transition-[border-color,transform] duration-150 hover:-translate-y-0.5 ${
+                  title={tooltip(item, dims)}
+                  data-testid="strip-card"
+                  className={`animate-thumb-pop group relative flex h-[106px] w-[136px] shrink-0 cursor-pointer flex-col overflow-hidden rounded-lg border bg-[#161614] transition-[border-color,transform] duration-150 hover:-translate-y-0.5 ${
                     isSelectedCmp
                       ? "border-[#dfa958] ring-1 ring-[#dfa958]/70"
                       : "border-white/[0.09] hover:border-white/30"
@@ -163,6 +190,13 @@ export default function PhotoStrip({
                     src={item.thumbUri || item.uri}
                     alt={item.name}
                     className="h-[62px] w-full object-cover"
+                    onLoad={(e) => {
+                      // Sources show the full image as the thumb, so its natural size is the photo size.
+                      if (!item.dims && !item.thumbUri && !measured[item.id]) {
+                        const { naturalWidth: w, naturalHeight: h } = e.currentTarget;
+                        if (w) setMeasured((m) => ({ ...m, [item.id]: `${w}x${h}` }));
+                      }
+                    }}
                   />
 
                   {/* Top-left Mode / Compare Tag */}
@@ -214,9 +248,15 @@ export default function PhotoStrip({
                     </button>
                   </div>
 
-                  {/* Bottom Filename Bar */}
-                  <div className="flex flex-1 items-center justify-between gap-1 bg-[#141412] px-1.5">
-                    <span className="truncate text-[9.5px] text-[#c8c3b8]">{item.label || item.name}</span>
+                  {/* Bottom detail: what it is, then when · size · GPU seconds */}
+                  <div className="flex flex-1 flex-col justify-center gap-px bg-[#141412] px-1.5">
+                    <span className="truncate text-[9.5px] font-medium text-[#e6e1d7]">{item.label || item.name}</span>
+                    <span className="truncate font-mono-num text-[9px] text-[#a8a296]">
+                      {item.settings && item.kind !== "source" ? item.settings : metaLine(item, dims)}
+                    </span>
+                    {item.kind !== "source" && (
+                      <span className="truncate font-mono-num text-[9px] text-[#8f897d]">{metaLine(item, dims)}</span>
+                    )}
                   </div>
                 </div>
               );
