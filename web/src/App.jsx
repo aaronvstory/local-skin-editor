@@ -31,7 +31,6 @@ import GalleryCompareModal from "./components/GalleryCompareModal.jsx";
 import GenerationOverlay from "./components/GenerationOverlay.jsx";
 import HandoffBar from "./components/HandoffBar.jsx";
 import PhotoStrip from "./components/PhotoStrip.jsx";
-import PortraitWorkspace from "./components/PortraitWorkspace.jsx";
 import ResearchControls from "./components/ResearchControls.jsx";
 import ResizableInspector from "./components/ResizableInspector.jsx";
 import StageHero from "./components/StageHero.jsx";
@@ -83,7 +82,7 @@ const ASPECT_OPTIONS = [
 
 export default function App() {
   const baseUrl = useMemo(() => defaultBaseUrl(), []);
-  const [tab, setTab] = useState("portrait"); // portrait | edit | expand | skin | models
+  const [tab, setTab] = useState("skin"); // skin | expand | edit | models
   const [connected, setConnected] = useState(false);
   const [health, setHealth] = useState(null);
   const [models, setModels] = useState([]);
@@ -240,7 +239,7 @@ export default function App() {
   const desktop = typeof window !== "undefined" ? window.localSkinDesktop : null;
   const [appUpdate, setAppUpdate] = useState(() => ({
     state: "idle",
-    currentVersion: desktop?.version || "1.4.3",
+    currentVersion: desktop?.version || "1.5.0",
     build: desktop?.build || 0,
     sha: desktop?.sha || "",
     installKind: desktop?.installKind || (desktop ? "desktop" : "browser"),
@@ -367,7 +366,7 @@ export default function App() {
     const desk = typeof window !== "undefined" ? window.localSkinDesktop : null;
     if (!desk?.getUpdateState) {
       const t = setTimeout(() => {
-        checkGitHubReleaseBrowser("1.4.3");
+        checkGitHubReleaseBrowser("1.5.0");
       }, 3500);
       return () => clearTimeout(t);
     }
@@ -383,7 +382,7 @@ export default function App() {
   const handleCheckUpdate = async () => {
     const desk = typeof window !== "undefined" ? window.localSkinDesktop : null;
     if (!desk?.checkForUpdates) {
-      await checkGitHubReleaseBrowser(appUpdate.currentVersion || health?.version || "1.4.3");
+      await checkGitHubReleaseBrowser(appUpdate.currentVersion || health?.version || "1.5.0");
       return;
     }
     const st = await desk.checkForUpdates();
@@ -465,8 +464,8 @@ export default function App() {
       const reader = new FileReader();
       reader.onload = (ev) => {
         const payload = { name: "clipboard.png", uri: ev.target.result };
-        const dest = tab === "models" ? "portrait" : tab;
-        if (tab === "models") setTab("portrait");
+        const dest = tab === "models" ? "skin" : tab;
+        if (tab === "models") setTab("skin");
         setInputForTab(dest, payload);
       };
       reader.readAsDataURL(file);
@@ -480,10 +479,9 @@ export default function App() {
     const onKey = (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
         e.preventDefault();
-        if (tab === "portrait") runPortraitGenerate();
-        else if (tab === "edit") runEditGenerate();
+        if (tab === "skin") runSkinGenerate();
         else if (tab === "expand") runExpandGenerate();
-        else if (tab === "skin") runSkinGenerate();
+        else if (tab === "edit") runEditGenerate();
       } else if (e.key === "Escape") {
         if (compareOpen) setCompareOpen(false);
         else if (shortcutsOpen) setShortcutsOpen(false);
@@ -1305,10 +1303,10 @@ export default function App() {
           <button
             type="button"
             onClick={() => setTab("models")}
-            title={`Version v${appUpdate.currentVersion || health?.version || "1.4.3"}${appUpdate.build ? ` (build ${appUpdate.build}${appUpdate.sha ? ` · ${appUpdate.sha}` : ""})` : ""}`}
+            title={`Version v${appUpdate.currentVersion || health?.version || "1.5.0"}${appUpdate.build ? ` (build ${appUpdate.build}${appUpdate.sha ? ` · ${appUpdate.sha}` : ""})` : ""}`}
             className="hidden sm:inline-flex items-center rounded border border-white/[0.08] bg-[#171715] px-1.5 py-0.5 font-mono-num text-[10px] text-[#bdb7aa] hover:border-[#dfa958]/40 hover:text-[#e6e1d7] whitespace-nowrap cursor-pointer"
           >
-            v{appUpdate.currentVersion || health?.version || "1.4.3"}
+            v{appUpdate.currentVersion || health?.version || "1.5.0"}
             {appUpdate.build ? ` · b${appUpdate.build}` : ""}
           </button>
           {appUpdate.state === "available" && appUpdate.availableVersion && (
@@ -1334,13 +1332,12 @@ export default function App() {
           )}
         </div>
 
-        {/* Center Recessed 5-Mode Workspace Switcher */}
+        {/* Center Recessed 4-Mode Workspace Switcher (Skin & Expand First) */}
         <nav className="flex items-center rounded-lg border border-white/[0.1] bg-[#0a0a09] p-0.5">
           {[
-            ["portrait", "Generate", Camera, "Generate new selfies from a reference face or text"],
-            ["edit", "AI Edit", Wand2, "Edit an existing photo by prompt: outfit, glasses, lighting, background"],
-            ["expand", "Expand", Expand, "Outpaint image borders to 3:4, 9:16, or 16:9 with center pixels locked"],
             ["skin", "Skin", Sparkles, "Pixel-locked natural skin pores with 19-class face mask and live texture"],
+            ["expand", "Expand", Expand, "Outpaint image borders to 3:4, 9:16, or 16:9 with center pixels locked"],
+            ["edit", "AI Edit", Wand2, "Edit an existing photo by prompt: outfit, glasses, lighting, background"],
             ["models", "Models", HardDrive, "Local GPU hardware, model weights, and app updates"],
           ].map(([k, lbl, Icon, tip]) => (
             <button
@@ -1553,88 +1550,7 @@ export default function App() {
       )}
 
       {/* ================================================================= */}
-      {/* WORKSPACE 1: PORTRAIT GEN                                         */}
-      {/* ================================================================= */}
-      {tab === "portrait" && (
-        <PortraitWorkspace
-          refInput={portInput}
-          onPickFile={() => pickImageForTab("portrait")}
-          onDropFile={(f) =>
-            readFileInto(f, (p) => {
-              setPortInput(p);
-              setPortResult(null);
-            })
-          }
-          onClearRef={() => {
-            setPortInput(null);
-            setPortResult(null);
-          }}
-          onLoadDemo={() => loadDemoPortrait("portrait")}
-          demoAvailable={Boolean(health?.demo_available)}
-          activePhoto={activePhoto}
-          onUseActivePhoto={() => setInputForTab("portrait", activePhoto)}
-          slots={portSlots}
-          activeSlot={portSlotNum}
-          onSelectSlot={selectPortSlot}
-          titleValue={portTitle}
-          onChangeTitle={(v) => {
-            setPortTitle(v);
-            setPortDirty(true);
-            setPortJustSaved(false);
-          }}
-          promptValue={portPrompt}
-          onChangePrompt={(v) => {
-            setPortPrompt(v);
-            setPortDirty(true);
-            setPortJustSaved(false);
-          }}
-          dirty={portDirty}
-          savingSlot={portSavingSlot}
-          justSaved={portJustSaved}
-          onSaveSlot={savePortSlot}
-          onResetSlot={resetPortSlot}
-          aspectOptions={ASPECT_OPTIONS}
-          aspect={portAspect}
-          onChangeAspect={setPortAspect}
-          steps={portSteps}
-          onChangeSteps={setPortSteps}
-          seedText={portSeedText}
-          onChangeSeedText={setPortSeedText}
-          running={portRunning}
-          isDownloading={isDownloading}
-          progress={progress}
-          result={portResult}
-          history={portHistory}
-          onSelectHistory={(item) => setPortResult(item)}
-          onRun={runPortraitGenerate}
-          onSendImage={(dest, uri, name) => sendImageToTab(dest, uri, name, portResult?.sourcePath || portInput?.path || "")}
-          inspectorWidth={inspectorWidth}
-          onChangeInspectorWidth={setInspectorWidth}
-          models={portraitModels}
-          selectedModel={portModel}
-          onSelectModel={(k) => {
-            setPortModel(k);
-            const sp = models.find((m) => m.key === k);
-            if (sp?.steps) setPortSteps(sp.steps);
-          }}
-          onOpenCatalog={() => setTab("models")}
-          loras={loras}
-          loraId={portLoraId}
-          onChangeLoraId={setPortLoraId}
-          loraScale={portLoraScale}
-          onChangeLoraScale={setPortLoraScale}
-          onImportLora={handleImportLora}
-          sigmaLieEnabled={portSigmaLie}
-          onToggleSigmaLie={setPortSigmaLie}
-          sigmaLieFactor={portSigmaFactor}
-          onChangeSigmaLieFactor={setPortSigmaFactor}
-          advancedMode={advancedMode}
-          onToggleAdvanced={setAdvancedMode}
-        />
-      )}
-
-      {/* ================================================================= */}
-      {/* WORKSPACE 2: AI INSTRUCTION EDIT                                  */}
+      {/* WORKSPACE 1: AI INSTRUCTION EDIT                                  */}
       {/* ================================================================= */}
       {tab === "edit" && (
         <EditWorkspace
@@ -2464,7 +2380,7 @@ export default function App() {
                     App Build
                   </span>
                   <span className="font-mono-num font-semibold text-[#f5f1e8] whitespace-nowrap">
-                    v{appUpdate.currentVersion || health?.version || "1.4.3"}
+                    v{appUpdate.currentVersion || health?.version || "1.5.0"}
                     {appUpdate.build ? ` (build ${appUpdate.build})` : ""}
                   </span>
                   {appUpdate.sha && (
@@ -2824,7 +2740,7 @@ export default function App() {
                               }}
                               className="flex items-center gap-1 rounded-lg border border-white/[0.12] bg-[#1b1a18] px-3 py-1.5 text-[11.5px] font-medium text-[#f5f1e8] hover:border-[#dfa958]/50 hover:text-[#dfa958] whitespace-nowrap cursor-pointer"
                             >
-                              <span>Use in Retouch</span>
+                              <span>Use in Skin</span>
                               <ArrowRight className="h-3 w-3" />
                             </button>
                           )}

@@ -1,11 +1,10 @@
 import React from "react";
-import { ArrowRight, Camera, Expand, Sparkles, Wand2 } from "lucide-react";
+import { ArrowRight, Expand, Sparkles, Wand2 } from "lucide-react";
 
 const DESTS = [
-  { id: "portrait", label: "Generate Ref", Icon: Camera },
-  { id: "edit", label: "AI Edit", Icon: Wand2 },
-  { id: "expand", label: "Expand", Icon: Expand },
   { id: "skin", label: "Skin", Icon: Sparkles },
+  { id: "expand", label: "Expand", Icon: Expand },
+  { id: "edit", label: "AI Edit", Icon: Wand2 },
 ];
 
 export default function HandoffBar({ currentTab, onSend }) {

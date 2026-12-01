@@ -76,7 +76,7 @@ def test_fastapi_health_models_and_pna_cors():
     assert r.status_code == 200
     body = r.json()
     assert body["status"] == "ok"
-    assert body["version"].startswith("1.4.")
+    assert body["version"].startswith("1.")
     assert body["loaded_engine"] is None  # Zero preload on startup!
     assert len(body["classes"]) == 19
 
@@ -209,12 +209,14 @@ def test_v14_models_and_loras_api(tmp_path, monkeypatch):
 
     m = client.get("/v1/models").json()
     keys = {row["key"] for row in m["models"]}
-    assert {"flux2_klein", "flux2_klein_base", "flux2_klein_9b", "qwen_image_21_turbo"}.issubset(keys)
+    assert {"flux2_klein", "flux2_klein_base", "flux2_klein_9b", "flux2_klein_outpaint"}.issubset(keys)
+    assert "qwen_image_21_turbo" not in keys
 
     lr = client.get("/v1/loras")
     assert lr.status_code == 200
     lora_ids = {x["id"] for x in lr.json()["loras"]}
-    assert {"hf_f2k_4b_consist", "hf_bfs_head_klein_4b", "hf_realism_engine_v2_9b"}.issubset(lora_ids)
+    assert {"hf_f2k_4b_consist", "hf_elusarca_detail_9b", "hf_consistency_v2_9b", "hf_realism_engine_v2_9b"}.issubset(lora_ids)
+    assert not any("bfs" in x for x in lora_ids)
     # Detail-Daemon fade_pct smoothly tapers scale at window boundaries
     assert abs(compute_sigma_lie_scale(0.75, factor=-0.10, start_pct=0.20, end_pct=0.80, fade_pct=0.10) - 0.95) < 1e-6
 

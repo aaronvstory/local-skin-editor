@@ -1045,7 +1045,6 @@ ENGINE_CLASSES: Dict[str, type[BaseSkinEngine]] = {
     Flux2KleinEngine.spec.key: Flux2KleinEngine,
     Flux2KleinBaseEngine.spec.key: Flux2KleinBaseEngine,
     Flux2Klein9BEngine.spec.key: Flux2Klein9BEngine,
-    QwenImage21TurboEngine.spec.key: QwenImage21TurboEngine,
     RealVisXLEngine.spec.key: RealVisXLEngine,
 }
 

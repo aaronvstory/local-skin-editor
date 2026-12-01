@@ -356,7 +356,7 @@ def health() -> Dict[str, Any]:
     demo_path = ROOT_DIR / "enhancor-samples" / "source.jpg"
     return {
         "status": "ok",
-        "version": "1.4.3",
+        "version": "1.5.0",
         "busy": RUNTIME.busy,
         "loaded_engine": RUNTIME.loaded_key,
         "idle_unload_s": RUNTIME.idle_unload_s,
@@ -914,13 +914,12 @@ def _run_edit_sync(req: EditReq, job_id: str) -> Dict[str, Any]:
             status_code=400,
             detail=f"Engine {req.engine} does not support local AI editing.",
         )
-    if not is_repo_installed(spec.repo_id):
-        raise HTTPException(status_code=409, detail=f"MODEL_NOT_INSTALLED:{req.engine}")
-
     eff_seed = int(req.seed) if int(req.seed) >= 0 else random.randint(1, 2_147_483_000)
     resolved_prompt, picks = resolve_wildcards(req.prompt, eff_seed)
     if not resolved_prompt:
         raise HTTPException(status_code=400, detail="Edit instruction prompt cannot be empty.")
+    if not is_repo_installed(spec.repo_id):
+        raise HTTPException(status_code=409, detail=f"MODEL_NOT_INSTALLED:{req.engine}")
 
     with RUNTIME.lock:
         RUNTIME.busy = True
