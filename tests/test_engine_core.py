@@ -135,7 +135,7 @@ def test_prompts_store_api_and_wildcards(tmp_path, monkeypatch):
     body = r.json()
     assert len(body["portrait_slots"]) == 10
     assert len(body["edit_slots"]) == 10
-    assert "car" in body["portrait_slots"][0]["title"].lower()
+    assert "parked car" in body["portrait_slots"][0]["prompt"].lower()
     assert "natural skin" in body["edit_slots"][0]["title"].lower()
 
     saved = client.post(

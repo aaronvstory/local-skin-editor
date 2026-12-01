@@ -78,6 +78,14 @@ def disk_stats() -> Dict[str, Any]:
     }
 
 
+def _mps_used_mib(torch: Any) -> int:
+    """Metal driver allocation in MiB; 0 if unavailable. Must never change the detected backend."""
+    try:
+        return round(torch.mps.driver_allocated_memory() / (1024**2))
+    except Exception:
+        return 0
+
+
 def detect_device_info() -> Dict[str, Any]:
     """Detect CUDA (Windows/Linux), MPS (Apple Silicon macOS), or CPU cleanly."""
     sys_name = platform.system()
@@ -120,7 +128,7 @@ def detect_device_info() -> Dict[str, Any]:
                     "backend": "mps",
                     "available": True,
                     "name": f"Apple Silicon MPS ({platform.machine()})",
-                    "vram_used_mib": 0,
+                    "vram_used_mib": _mps_used_mib(torch),
                     "vram_total_mib": total_mib,
                 }
             )
