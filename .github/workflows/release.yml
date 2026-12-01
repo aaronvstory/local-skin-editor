@@ -16,7 +16,7 @@ jobs:
           - os: windows-latest
             rt: win
             target: --win nsis zip
-          - os: macos-14
+          - os: macos-15
             rt: mac
             target: --mac dmg zip
     runs-on: ${{ matrix.os }}
