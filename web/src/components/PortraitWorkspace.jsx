@@ -60,6 +60,8 @@ export default function PortraitWorkspace({
   onToggleSigmaLie,
   sigmaLieFactor,
   onChangeSigmaLieFactor,
+  advancedMode = false,
+  onToggleAdvanced,
 }) {
   const [dragging, setDragging] = useState(false);
 
@@ -338,9 +340,11 @@ export default function PortraitWorkspace({
             </div>
           </div>
 
-          {/* Model Engine, Sigma-Lie & LoRA */}
+          {/* Model Engine, Sigma-Lie & LoRA (Simple presets by default, full knobs in Advanced) */}
           <ResearchControls
             mode="portrait"
+            advancedMode={advancedMode}
+            onToggleAdvanced={onToggleAdvanced}
             models={models}
             selectedModel={selectedModel}
             onSelectModel={onSelectModel}
@@ -363,7 +367,8 @@ export default function PortraitWorkspace({
             onChangeIdGuidanceEnd={() => {}}
           />
 
-          {/* Steps & Seed */}
+          {/* Steps & Seed (Advanced Mode only) */}
+          {advancedMode && (
           <div className="flex flex-col gap-3 p-4">
             <div>
               <div className="mb-1 flex items-center justify-between text-[12px]">
@@ -413,6 +418,7 @@ export default function PortraitWorkspace({
               </div>
             </div>
           </div>
+          )}
         </div>
 
         {/* Pinned Primary Action */}

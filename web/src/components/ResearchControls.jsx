@@ -1,8 +1,10 @@
 import React, { useState } from "react";
-import { ChevronDown, ChevronRight, FolderPlus, SlidersHorizontal } from "lucide-react";
+import { ChevronDown, ChevronRight, FolderPlus, SlidersHorizontal, Sparkles } from "lucide-react";
 
 export default function ResearchControls({
   mode = "skin", // "skin" | "edit" | "portrait"
+  advancedMode = false,
+  onToggleAdvanced,
   models = [],
   selectedModel,
   onSelectModel,
@@ -32,6 +34,142 @@ export default function ResearchControls({
   const supportsId = (mode === "skin" || mode === "edit") && (curSpec ? curSpec.supports_id_guidance !== false : true);
   const supportsLora = curSpec ? curSpec.pipeline_type === "flux2_klein" : true;
 
+  // Pick the best installed detail LoRA compatible with the active model (for Crisp Pores preset)
+  const preferredDetailLora =
+    loras.find(
+      (lr) =>
+        lr.installed &&
+        (lr.compatible_models || []).includes(selectedModel) &&
+        ["hf_f2k_4b_consist", "hf_elusarca_detail_9b", "hf_realism_engine_v2_9b"].includes(lr.id)
+    ) || null;
+
+  const activeSimplePreset = (() => {
+    if (mode === "skin") {
+      if (loraId || (sigmaLieEnabled && !idGuidanceEnabled && sigmaLieFactor <= -0.06)) return "crisp";
+      if (idGuidanceEnabled && idGuidanceStrength >= 0.32) return "fidelity";
+      return "natural";
+    }
+    if (supportsId && idGuidanceEnabled && idGuidanceStrength >= 0.25) return "strict";
+    return "camera";
+  })();
+
+  const applySimplePreset = (presetKey) => {
+    if (mode === "skin") {
+      if (presetKey === "natural") {
+        onToggleSigmaLie(true);
+        onChangeSigmaLieFactor(-0.05);
+        onToggleIdGuidance(true);
+        onChangeIdGuidanceStrength(0.25);
+        onChangeIdGuidanceEnd(0.75);
+        onChangeLoraId("");
+      } else if (presetKey === "crisp") {
+        onToggleSigmaLie(true);
+        onChangeSigmaLieFactor(-0.07);
+        onToggleIdGuidance(false);
+        if (preferredDetailLora) {
+          onChangeLoraId(preferredDetailLora.id);
+          onChangeLoraScale(preferredDetailLora.default_weight || 0.65);
+        } else {
+          onChangeLoraId("");
+        }
+      } else if (presetKey === "fidelity") {
+        onToggleSigmaLie(true);
+        onChangeSigmaLieFactor(-0.04);
+        onToggleIdGuidance(true);
+        onChangeIdGuidanceStrength(0.35);
+        onChangeIdGuidanceEnd(0.8);
+        onChangeLoraId("");
+      }
+      return;
+    }
+    if (presetKey === "camera") {
+      onToggleSigmaLie(true);
+      onChangeSigmaLieFactor(-0.05);
+      onToggleIdGuidance(false);
+      onChangeLoraId("");
+    } else if (presetKey === "strict") {
+      onToggleSigmaLie(true);
+      onChangeSigmaLieFactor(-0.05);
+      onToggleIdGuidance(true);
+      onChangeIdGuidanceStrength(0.3);
+      onChangeIdGuidanceEnd(0.75);
+      onChangeLoraId("");
+    }
+  };
+
+  // ── SIMPLE MODE (Default): Clean 1-click presets, zero jargon ──
+  if (!advancedMode) {
+    const presetList =
+      mode === "skin"
+        ? [
+            ["natural", "Natural Camera", "Balanced pores and locked likeness"],
+            [
+              "crisp",
+              "Crisp Pores",
+              preferredDetailLora
+                ? `Stronger skin texture with ${preferredDetailLora.label}`
+                : "Stronger skin texture and micro-detail",
+            ],
+            ["fidelity", "Max Fidelity", "Strictest face lock with gentle pores"],
+          ]
+        : [
+            ["camera", "Real Camera", "Candid natural smartphone look"],
+            ["strict", "Strict Identity", "Hold reference facial geometry tighter"],
+          ];
+
+    return (
+      <div className="flex flex-col gap-2.5 p-4">
+        <div className="flex items-center justify-between gap-2">
+          <span className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#a8a296] whitespace-nowrap">
+            <Sparkles className="h-3 w-3 text-[#dfa958]" />
+            <span>Look Preset</span>
+          </span>
+          {curSpec && (
+            <span className="truncate font-mono-num text-[10.5px] text-[#bdb7aa]" title={curSpec.label}>
+              {curSpec.label.replace(" (Fast Default)", "").replace(" (Apache 2.0)", "")}
+            </span>
+          )}
+        </div>
+
+        <div className={`grid gap-1.5 ${presetList.length === 3 ? "grid-cols-3" : "grid-cols-2"}`}>
+          {presetList.map(([k, lbl, tip]) => {
+            const active = activeSimplePreset === k;
+            return (
+              <button
+                key={k}
+                type="button"
+                onClick={() => applySimplePreset(k)}
+                title={tip}
+                className={`rounded-lg border px-2 py-2 text-center text-[11.5px] font-medium whitespace-nowrap cursor-pointer transition-[background-color,border-color,color] duration-150 ${
+                  active
+                    ? "border-[#dfa958]/60 bg-[#dfa958]/16 text-[#f5dca8]"
+                    : "border-white/[0.08] bg-[#171715] text-[#c7c1b4] hover:border-white/[0.16] hover:text-[#f5f1e8]"
+                }`}
+              >
+                {lbl}
+              </button>
+            );
+          })}
+        </div>
+
+        {onToggleAdvanced && (
+          <button
+            type="button"
+            onClick={() => onToggleAdvanced(true)}
+            className="flex items-center justify-between rounded-lg border border-white/[0.06] bg-[#121211] px-2.5 py-1.5 text-[11px] text-[#a8a296] hover:border-white/[0.14] hover:text-[#e6e1d7] cursor-pointer transition-colors"
+          >
+            <span className="flex items-center gap-1.5 whitespace-nowrap">
+              <SlidersHorizontal className="h-3 w-3" />
+              <span>Advanced (Models, LoRAs, Sigma)</span>
+            </span>
+            <ChevronRight className="h-3 w-3 shrink-0" />
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  // ── ADVANCED MODE: Full model, LoRA, Sigma-Lie, and ID Lock controls ──
   const sigmaPct = ((sigmaLieFactor - -0.12) / 0.14) * 100;
   const idStrPct = (idGuidanceStrength / 0.6) * 100;
   const idEndPct = ((idGuidanceEnd - 0.3) / 0.65) * 100;

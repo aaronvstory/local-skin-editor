@@ -67,6 +67,8 @@ export default function EditWorkspace({
   onChangeIdGuidanceStrength,
   idGuidanceEnd,
   onChangeIdGuidanceEnd,
+  advancedMode = false,
+  onToggleAdvanced,
 }) {
   const [dragging, setDragging] = useState(false);
 
@@ -315,6 +317,8 @@ export default function EditWorkspace({
           {/* Model Engine, Sigma-Lie, ID Lock & LoRA */}
           <ResearchControls
             mode="edit"
+            advancedMode={advancedMode}
+            onToggleAdvanced={onToggleAdvanced}
             models={models}
             selectedModel={selectedModel}
             onSelectModel={onSelectModel}
@@ -337,7 +341,8 @@ export default function EditWorkspace({
             onChangeIdGuidanceEnd={onChangeIdGuidanceEnd}
           />
 
-          {/* Steps & Seed */}
+          {/* Steps & Seed (Advanced Mode only) */}
+          {advancedMode && (
           <div className="flex flex-col gap-3 p-4">
             <div>
               <div className="mb-1 flex items-center justify-between text-[12px]">
@@ -380,6 +385,7 @@ export default function EditWorkspace({
               </div>
             </div>
           </div>
+          )}
         </div>
 
         {/* Pinned Primary Action */}

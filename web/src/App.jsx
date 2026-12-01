@@ -111,6 +111,22 @@ export default function App() {
     }
   }, [inspectorWidth]);
 
+  // Simple Mode (default: clean 1-click presets) vs Advanced Mode (all models, LoRAs, Sigma-Lie, ID Lock, Steps, Seed)
+  const [advancedMode, setAdvancedMode] = useState(() => {
+    try {
+      return localStorage.getItem("lse_advanced_mode") === "1";
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem("lse_advanced_mode", advancedMode ? "1" : "0");
+    } catch {
+      // ignore storage errors
+    }
+  }, [advancedMode]);
+
   // Persistent bottom Studio Photo Strip + Any-2 Gallery Compare + Auto-save beside source
   const [gallery, setGallery] = useState([]);
   const [stripCollapsed, setStripCollapsed] = useState(false);
@@ -224,7 +240,7 @@ export default function App() {
   const desktop = typeof window !== "undefined" ? window.localSkinDesktop : null;
   const [appUpdate, setAppUpdate] = useState(() => ({
     state: "idle",
-    currentVersion: desktop?.version || "1.4.2",
+    currentVersion: desktop?.version || "1.4.3",
     build: desktop?.build || 0,
     sha: desktop?.sha || "",
     installKind: desktop?.installKind || (desktop ? "desktop" : "browser"),
@@ -351,7 +367,7 @@ export default function App() {
     const desk = typeof window !== "undefined" ? window.localSkinDesktop : null;
     if (!desk?.getUpdateState) {
       const t = setTimeout(() => {
-        checkGitHubReleaseBrowser("1.4.2");
+        checkGitHubReleaseBrowser("1.4.3");
       }, 3500);
       return () => clearTimeout(t);
     }
@@ -367,7 +383,7 @@ export default function App() {
   const handleCheckUpdate = async () => {
     const desk = typeof window !== "undefined" ? window.localSkinDesktop : null;
     if (!desk?.checkForUpdates) {
-      await checkGitHubReleaseBrowser(appUpdate.currentVersion || health?.version || "1.4.2");
+      await checkGitHubReleaseBrowser(appUpdate.currentVersion || health?.version || "1.4.3");
       return;
     }
     const st = await desk.checkForUpdates();
@@ -1289,10 +1305,10 @@ export default function App() {
           <button
             type="button"
             onClick={() => setTab("models")}
-            title={`Version v${appUpdate.currentVersion || health?.version || "1.4.2"}${appUpdate.build ? ` (build ${appUpdate.build}${appUpdate.sha ? ` · ${appUpdate.sha}` : ""})` : ""}`}
+            title={`Version v${appUpdate.currentVersion || health?.version || "1.4.3"}${appUpdate.build ? ` (build ${appUpdate.build}${appUpdate.sha ? ` · ${appUpdate.sha}` : ""})` : ""}`}
             className="hidden sm:inline-flex items-center rounded border border-white/[0.08] bg-[#171715] px-1.5 py-0.5 font-mono-num text-[10px] text-[#bdb7aa] hover:border-[#dfa958]/40 hover:text-[#e6e1d7] whitespace-nowrap cursor-pointer"
           >
-            v{appUpdate.currentVersion || health?.version || "1.4.2"}
+            v{appUpdate.currentVersion || health?.version || "1.4.3"}
             {appUpdate.build ? ` · b${appUpdate.build}` : ""}
           </button>
           {appUpdate.state === "available" && appUpdate.availableVersion && (
@@ -1346,8 +1362,31 @@ export default function App() {
           ))}
         </nav>
 
-        {/* Right Telemetry + Primary Export */}
+        {/* Right Simple/Advanced Toggle + Telemetry + Primary Export */}
         <div className="flex items-center gap-2">
+          <div
+            className="hidden md:flex items-center rounded-lg border border-white/[0.09] bg-[#0a0a09] p-0.5"
+            title="Switch between clean Simple presets and full Advanced controls (Models, LoRAs, Sigma-Lie, Steps)"
+          >
+            <button
+              type="button"
+              onClick={() => setAdvancedMode(false)}
+              className={`rounded-md px-2 py-0.5 text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                !advancedMode ? "bg-[#252420] text-[#f5f1e8]" : "text-[#a8a296] hover:text-[#e6e1d7]"
+              }`}
+            >
+              Simple
+            </button>
+            <button
+              type="button"
+              onClick={() => setAdvancedMode(true)}
+              className={`rounded-md px-2 py-0.5 text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                advancedMode ? "bg-[#dfa958]/20 text-[#f5dca8]" : "text-[#a8a296] hover:text-[#e6e1d7]"
+              }`}
+            >
+              Advanced
+            </button>
+          </div>
           <button
             onClick={() => setTab("models")}
             className="flex items-center gap-2 rounded-lg border border-white/[0.07] bg-[#171715] px-2.5 py-1 text-[11px] text-[#c8c3b8] hover:border-white/[0.14] whitespace-nowrap cursor-pointer transition-[border-color] duration-150"
@@ -1589,6 +1628,8 @@ export default function App() {
           onToggleSigmaLie={setPortSigmaLie}
           sigmaLieFactor={portSigmaFactor}
           onChangeSigmaLieFactor={setPortSigmaFactor}
+          advancedMode={advancedMode}
+          onToggleAdvanced={setAdvancedMode}
         />
       )}
 
@@ -1686,6 +1727,8 @@ export default function App() {
           onChangeIdGuidanceStrength={setEditIdStrength}
           idGuidanceEnd={editIdEnd}
           onChangeIdGuidanceEnd={setEditIdEnd}
+          advancedMode={advancedMode}
+          onToggleAdvanced={setAdvancedMode}
         />
       )}
 
@@ -1855,7 +1898,8 @@ export default function App() {
                 </button>
               </div>
 
-              {/* Engine Selection & Inline Specs */}
+              {/* Engine Selection & Inline Specs (Advanced Mode only; Simple Mode uses 1-click presets below) */}
+              {advancedMode && (
               <div className="p-4">
                 <div className="mb-2 flex items-center justify-between">
                   <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#a8a296]">
@@ -1902,10 +1946,13 @@ export default function App() {
                   </div>
                 )}
               </div>
+              )}
 
-              {/* Sigma-Lie Detail Boost, Late-Release ID Lock & LoRA */}
+              {/* Simple Look Presets / Advanced Sigma-Lie, ID Lock & LoRA */}
               <ResearchControls
                 mode="skin"
+                advancedMode={advancedMode}
+                onToggleAdvanced={setAdvancedMode}
                 showModelSelector={false}
                 models={skinModels}
                 selectedModel={skinModel}
@@ -2417,7 +2464,7 @@ export default function App() {
                     App Build
                   </span>
                   <span className="font-mono-num font-semibold text-[#f5f1e8] whitespace-nowrap">
-                    v{appUpdate.currentVersion || health?.version || "1.4.2"}
+                    v{appUpdate.currentVersion || health?.version || "1.4.3"}
                     {appUpdate.build ? ` (build ${appUpdate.build})` : ""}
                   </span>
                   {appUpdate.sha && (
