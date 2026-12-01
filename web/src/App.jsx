@@ -151,6 +151,22 @@ export default function App() {
   const [confirmDeleteKey, setConfirmDeleteKey] = useState(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
+  // Desktop build version + auto-updater state (from Electron preload IPC when packaged)
+  const desktop = typeof window !== "undefined" ? window.localSkinDesktop : null;
+  const [appUpdate, setAppUpdate] = useState(() => ({
+    state: "idle",
+    currentVersion: desktop?.version || "1.3.0",
+    build: desktop?.build || 0,
+    sha: desktop?.sha || "",
+    installKind: desktop?.installKind || (desktop ? "desktop" : "browser"),
+    availableVersion: null,
+    releaseUrl: null,
+    pct: 0,
+    gotMb: 0,
+    totalMb: 0,
+    error: "",
+  }));
+
   const portFileRef = useRef(null);
   const editFileRef = useRef(null);
   const editRef2FileRef = useRef(null);
@@ -217,6 +233,34 @@ export default function App() {
     const t = setTimeout(() => setStatusNotice(""), 3500);
     return () => clearTimeout(t);
   }, [statusNotice]);
+
+  useEffect(() => {
+    const desk = typeof window !== "undefined" ? window.localSkinDesktop : null;
+    if (!desk?.getUpdateState) return undefined;
+    desk.getUpdateState().then((st) => {
+      if (st) setAppUpdate((prev) => ({ ...prev, ...st }));
+    }).catch(() => {});
+    const off = desk.onUpdateEvent ? desk.onUpdateEvent((st) => {
+      if (st) setAppUpdate((prev) => ({ ...prev, ...st }));
+    }) : () => {};
+    return off;
+  }, []);
+
+  const handleCheckUpdate = async () => {
+    const desk = typeof window !== "undefined" ? window.localSkinDesktop : null;
+    if (!desk?.checkForUpdates) return;
+    const st = await desk.checkForUpdates();
+    if (st) setAppUpdate((prev) => ({ ...prev, ...st }));
+  };
+
+  const handleApplyUpdate = async () => {
+    const desk = typeof window !== "undefined" ? window.localSkinDesktop : null;
+    if (!desk?.applyUpdate) return;
+    const res = await desk.applyUpdate();
+    if (res && !res.ok && res.error) {
+      setErrorMsg(res.error);
+    }
+  };
 
   useEffect(() => {
     refreshState();
@@ -809,6 +853,32 @@ export default function App() {
           <span className="text-[13px] font-semibold tracking-[-0.01em] text-[#f5f1e8]">
             Local Skin Studio
           </span>
+          <button
+            type="button"
+            onClick={() => setTab("models")}
+            title={`Version v${appUpdate.currentVersion || health?.version || "1.3.0"}${appUpdate.build ? ` (build ${appUpdate.build}${appUpdate.sha ? ` · ${appUpdate.sha}` : ""})` : ""}`}
+            className="hidden sm:inline-flex items-center rounded border border-white/[0.08] bg-[#171715] px-1.5 py-0.5 font-mono-num text-[10px] text-[#8e897f] hover:border-[#dfa958]/40 hover:text-[#e6e1d7] whitespace-nowrap cursor-pointer"
+          >
+            v{appUpdate.currentVersion || health?.version || "1.3.0"}
+            {appUpdate.build ? ` · b${appUpdate.build}` : ""}
+          </button>
+          {appUpdate.state === "available" && appUpdate.availableVersion && (
+            <button
+              type="button"
+              onClick={handleApplyUpdate}
+              title={`Download and install v${appUpdate.availableVersion} automatically`}
+              className="flex items-center gap-1 rounded-md border border-[#dfa958]/55 bg-[#dfa958]/16 px-2 py-0.5 text-[10.5px] font-semibold text-[#f1d5a5] hover:bg-[#dfa958]/24 whitespace-nowrap cursor-pointer"
+            >
+              <Download className="h-3 w-3" />
+              <span>Update v{appUpdate.availableVersion}</span>
+            </button>
+          )}
+          {appUpdate.state === "downloading" && (
+            <span className="flex items-center gap-1 rounded-md border border-[#dfa958]/40 bg-[#dfa958]/12 px-2 py-0.5 font-mono-num text-[10.5px] text-[#dfa958] whitespace-nowrap">
+              <Loader2 className="h-3 w-3 animate-spin" />
+              <span>{appUpdate.pct}%</span>
+            </span>
+          )}
         </div>
 
         {/* Center Recessed 5-Mode Workspace Switcher */}
@@ -1853,6 +1923,67 @@ export default function App() {
                     <Plus className="h-3.5 w-3.5" />
                     <span>Add Future Model</span>
                   </button>
+                </div>
+              </div>
+
+              {/* Desktop Build & Auto-Updater Strip */}
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#121211] px-4 py-3">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px]">
+                  <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#7a756c] whitespace-nowrap">
+                    App Build
+                  </span>
+                  <span className="font-mono-num font-semibold text-[#f5f1e8] whitespace-nowrap">
+                    v{appUpdate.currentVersion || health?.version || "1.3.0"}
+                    {appUpdate.build ? ` (build ${appUpdate.build})` : ""}
+                  </span>
+                  {appUpdate.sha && (
+                    <span className="font-mono-num text-[11px] text-[#7a756c] whitespace-nowrap">
+                      {appUpdate.sha}
+                    </span>
+                  )}
+                  <span className="rounded border border-white/[0.08] bg-[#171715] px-1.5 py-0.5 font-mono-num text-[10px] uppercase text-[#a49f94] whitespace-nowrap">
+                    {appUpdate.installKind || "desktop"}
+                  </span>
+                  {appUpdate.state === "up_to_date" && (
+                    <span className="text-[11px] text-[#5ec28d] whitespace-nowrap">Up to date</span>
+                  )}
+                  {appUpdate.state === "available" && appUpdate.availableVersion && (
+                    <span className="text-[11px] font-medium text-[#dfa958] whitespace-nowrap">
+                      v{appUpdate.availableVersion} ready to install
+                    </span>
+                  )}
+                  {appUpdate.state === "downloading" && (
+                    <span className="font-mono-num text-[11px] text-[#dfa958] whitespace-nowrap">
+                      Downloading {appUpdate.pct}% · {appUpdate.gotMb}/{appUpdate.totalMb} MB
+                    </span>
+                  )}
+                  {appUpdate.state === "error" && appUpdate.error && (
+                    <span className="text-[11px] text-[#c99b70]">{appUpdate.error}</span>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {desktop?.checkForUpdates && (
+                    <button
+                      type="button"
+                      disabled={appUpdate.state === "checking" || appUpdate.state === "downloading"}
+                      onClick={handleCheckUpdate}
+                      className="flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#171715] px-3 py-1 text-[11.5px] font-medium text-[#d8d3c8] hover:border-white/[0.18] hover:text-[#f5f1e8] disabled:opacity-40 whitespace-nowrap cursor-pointer"
+                    >
+                      <RefreshCw className={`h-3 w-3 ${appUpdate.state === "checking" ? "animate-spin" : ""}`} />
+                      <span>{appUpdate.state === "checking" ? "Checking..." : "Check for Updates"}</span>
+                    </button>
+                  )}
+                  {appUpdate.state === "available" && appUpdate.availableVersion && desktop?.applyUpdate && (
+                    <button
+                      type="button"
+                      onClick={handleApplyUpdate}
+                      className="flex items-center gap-1.5 rounded-lg bg-[#dfa958] px-3 py-1 text-[11.5px] font-semibold text-[#0d0d0c] hover:bg-[#eab96d] whitespace-nowrap cursor-pointer"
+                    >
+                      <Download className="h-3 w-3" />
+                      <span>Install v{appUpdate.availableVersion} &amp; Restart</span>
+                    </button>
+                  )}
                 </div>
               </div>
 

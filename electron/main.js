@@ -2,7 +2,7 @@
 // Spawns the on-demand Python engine on a free loopback port, waits for /v1/health,
 // opens the dark studio UI, and cleans up the child tree on exit with zero orphans.
 
-const { app, BrowserWindow, dialog, nativeImage, shell } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, nativeImage, shell } = require("electron");
 const { spawn } = require("child_process");
 const crypto = require("crypto");
 const http = require("http");
@@ -10,16 +10,122 @@ const net = require("net");
 const path = require("path");
 const fs = require("fs");
 const os = require("os");
+const selfupdate = require("./selfupdate");
 
 const ROOT = path.resolve(__dirname, "..");
 const HOST = "127.0.0.1";
 const WAIT_INTERVAL_MS = 250;
 const WAIT_ATTEMPTS = 240;
 
+function readBuildInfo() {
+  try {
+    const raw = fs.readFileSync(path.join(__dirname, "build-info.json"), "utf8");
+    const parsed = JSON.parse(raw);
+    return {
+      version: parsed.version || app.getVersion(),
+      build: Number(parsed.build || 0) || 0,
+      sha: String(parsed.sha || ""),
+      builtAt: String(parsed.builtAt || ""),
+    };
+  } catch {
+    return { version: app.getVersion(), build: 0, sha: "", builtAt: "" };
+  }
+}
+
 let mainWindow = null;
 let sidecar = null;
 let enginePort = null;
+let pendingUpdate = null;
+let updateState = {
+  state: "idle", // idle | checking | available | up_to_date | downloading | error
+  currentVersion: "",
+  build: 0,
+  sha: "",
+  installKind: "",
+  availableVersion: null,
+  releaseUrl: null,
+  pct: 0,
+  gotMb: 0,
+  totalMb: 0,
+  error: "",
+};
 const sessionToken = crypto.randomBytes(24).toString("hex");
+
+function pushUpdateState(patch) {
+  updateState = { ...updateState, ...patch };
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send("updater:event", updateState);
+  }
+}
+
+async function runUpdateCheck() {
+  const info = readBuildInfo();
+  const kind = app.isPackaged ? selfupdate.installKind() || "packaged" : "dev";
+  pushUpdateState({
+    state: "checking",
+    currentVersion: info.version,
+    build: info.build,
+    sha: info.sha,
+    installKind: kind,
+    error: "",
+  });
+  const r = await selfupdate.checkLatest({ current: info.version });
+  if (r && r.error) {
+    pendingUpdate = null;
+    pushUpdateState({ state: "error", availableVersion: null, error: r.error });
+    return updateState;
+  }
+  if (!r) {
+    pendingUpdate = null;
+    pushUpdateState({ state: "up_to_date", availableVersion: null, error: "" });
+    return updateState;
+  }
+  pendingUpdate = r;
+  pushUpdateState({
+    state: "available",
+    availableVersion: r.version,
+    releaseUrl: r.releaseUrl || null,
+    error: "",
+  });
+  return updateState;
+}
+
+async function runApplyUpdate() {
+  if (!pendingUpdate) {
+    return { ok: false, error: "No update cached. Check for updates first." };
+  }
+  if (!app.isPackaged) {
+    return { ok: false, error: "Self-update runs on packaged installs. Run git pull in dev mode." };
+  }
+  pushUpdateState({ state: "downloading", pct: 0, gotMb: 0, totalMb: 0, error: "" });
+  const err = await selfupdate.downloadAndApply(
+    pendingUpdate,
+    () => {
+      stopSidecar();
+      app.quit();
+    },
+    {
+      onProgress: (got, total) => {
+        const pct = total > 0 ? Math.min(100, Math.round((got / total) * 100)) : 0;
+        pushUpdateState({
+          state: "downloading",
+          pct,
+          gotMb: Number((got / (1024 * 1024)).toFixed(1)),
+          totalMb: Number((total / (1024 * 1024)).toFixed(1)),
+        });
+      },
+    }
+  );
+  if (err) {
+    pushUpdateState({ state: "error", error: err });
+    return { ok: false, error: err };
+  }
+  return { ok: true };
+}
+
+ipcMain.handle("updater:state", () => updateState);
+ipcMain.handle("updater:check", () => runUpdateCheck());
+ipcMain.handle("updater:apply", () => runApplyUpdate());
 
 function candidateRoots() {
   const roots = [];
@@ -181,11 +287,25 @@ function waitForHealth(port) {
 }
 
 async function createWindow() {
+  const buildInfo = readBuildInfo();
+  const kind = app.isPackaged ? selfupdate.installKind() || "packaged" : "dev";
+  updateState = {
+    ...updateState,
+    currentVersion: buildInfo.version,
+    build: buildInfo.build,
+    sha: buildInfo.sha,
+    installKind: kind,
+  };
+
   const found = resolveEngineAndPython();
   const port = found ? await findFreePort() : 8742;
   const engineUrl = `http://${HOST}:${port}`;
   process.env.LOCAL_SKIN_ENGINE_URL = engineUrl;
   process.env.LOCAL_SKIN_DESKTOP_TOKEN = sessionToken;
+  process.env.LOCAL_SKIN_APP_VERSION = buildInfo.version;
+  process.env.LOCAL_SKIN_APP_BUILD = String(buildInfo.build || 0);
+  process.env.LOCAL_SKIN_APP_SHA = buildInfo.sha || "";
+  process.env.LOCAL_SKIN_INSTALL_KIND = kind;
 
   if (process.platform === "win32") {
     app.setAppUserModelId("com.aaronvstory.localskineditor");
@@ -258,6 +378,15 @@ async function createWindow() {
     await mainWindow.loadURL(engineUrl);
     mainWindow.show();
     mainWindow.focus();
+    // Quiet update check on packaged installs (8s after launch + once every 24h), matching VNCManager.
+    if (app.isPackaged) {
+      setTimeout(() => {
+        runUpdateCheck().catch(() => {});
+      }, 8000);
+      setInterval(() => {
+        runUpdateCheck().catch(() => {});
+      }, 24 * 60 * 60 * 1000).unref();
+    }
   }
 }
 

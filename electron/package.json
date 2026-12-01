@@ -1,19 +1,21 @@
 {
   "name": "local-skin-editor-desktop",
   "productName": "Local Skin Editor",
-  "version": "1.0.0",
+  "version": "1.3.0",
   "author": "aaronvstory",
   "repository": {
     "type": "git",
     "url": "https://github.com/aaronvstory/local-skin-editor.git"
   },
-  "description": "100% local AI Skin Editor and Generative Expand desktop studio for Windows and macOS ($0, zero cloud).",
+  "description": "100% local FLUX.2 klein 4B Portrait, AI Edit, Skin Realism, and Generative Expand desktop studio for Windows and macOS ($0, zero cloud).",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "dist:win": "electron-builder --win nsis portable --publish never",
-    "dist:mac": "electron-builder --mac dmg zip --publish never",
-    "dist:dir": "electron-builder --dir"
+    "test": "node --test test/*.test.js",
+    "stamp": "node ../scripts/stamp_build.mjs",
+    "dist:win": "node ../scripts/stamp_build.mjs && electron-builder --win nsis zip --publish never",
+    "dist:mac": "node ../scripts/stamp_build.mjs && electron-builder --mac dmg zip --publish never",
+    "dist:dir": "node ../scripts/stamp_build.mjs && electron-builder --dir"
   },
   "dependencies": {},
   "devDependencies": {
@@ -23,6 +25,7 @@
   "build": {
     "appId": "com.aaronvstory.localskineditor",
     "productName": "Local Skin Editor",
+    "artifactName": "LocalSkinEditor-${version}-${os}-${arch}.${ext}",
     "publish": [],
     "directories": {
       "output": "dist"
@@ -30,6 +33,8 @@
     "files": [
       "main.js",
       "preload.js",
+      "selfupdate.js",
+      "build-info.json",
       "setup.html",
       "assets/icon.ico",
       "assets/icon.png",
@@ -55,18 +60,18 @@
       "icon": "assets/icon.ico",
       "target": [
         { "target": "nsis", "arch": ["x64"] },
-        { "target": "portable", "arch": ["x64"] }
+        { "target": "zip", "arch": ["x64"] }
       ]
     },
     "nsis": {
       "oneClick": false,
+      "perMachine": false,
       "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
       "installerIcon": "assets/icon.ico",
       "uninstallerIcon": "assets/icon.ico",
       "installerHeaderIcon": "assets/icon.ico"
-    },
-    "portable": {
-      "unpackDirName": "LocalSkinEditorRuntime"
     },
     "mac": {
       "icon": "assets/icon.png",
