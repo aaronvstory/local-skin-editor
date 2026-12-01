@@ -62,3 +62,6 @@ nul
 # prompt-slot migration backups and the mflux scratch venv
 studio_prompts.json.bak-*
 .venv-mflux/
+
+# web layout test temp output
+web/test/.layout-run-*/
