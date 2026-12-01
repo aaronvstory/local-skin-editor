@@ -53,6 +53,22 @@ def test_expand_padding_and_seamless_paste_preserves_interior():
     assert np.all(comp[40:160, 60:150] == 120)
 
 
+def test_seamless_paste_matches_tone_per_edge():
+    # The model brightened only the bottom of its output. One global shift (the old code,
+    # dominated by the long side edges) left a step there; the local tone field must not.
+    oh, ow, pad = 400, 300, 120
+    orig = np.full((oh, ow, 3), 100, dtype=np.uint8)
+    work_pil, (tw, th), (ww, wh) = build_green_canvas(orig, pad, pad, pad, pad, max_work_side=512)
+    gen = np.full((wh, ww, 3), 100, dtype=np.uint8)
+    gen[int(wh * 0.6) :] = 120
+    comp = seamless_paste_original(orig, Image.fromarray(gen), pad, pad, pad, pad).astype(np.float32)
+
+    y = pad + oh  # first generated row under the original
+    xs = slice(pad + ow // 3, pad + 2 * ow // 3)
+    assert abs(comp[y + 2, xs].mean() - comp[y - 40, xs].mean()) < 4.0
+    assert np.all(comp[pad + 60 : pad + oh - 60, pad + 60 : pad + ow - 60] == 100)  # centre exact
+
+
 def test_registry_is_extensible():
     class _DummyEngine(BaseSkinEngine):
         spec = ModelSpec(
