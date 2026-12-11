@@ -7,36 +7,64 @@ import platform
 from pathlib import Path
 from typing import Any, Dict
 
+from engine.shared_models import default_shared_root, read_configured_root
+
 ROOT_DIR = Path(__file__).resolve().parent.parent
+
+_MANAGED_HF_HOMES: set[str] = set()
+_MANAGED_HF_HUBS: set[str] = set()
 
 
 def data_home() -> Path:
     """Resolve where model weights and caches live.
 
-    In a source checkout (when hf_cache or models already exists beside ROOT_DIR),
-    keep everything inside ROOT_DIR (e.g. F:\\claude\\local-enhancor).
-    In an installed desktop app with LOCAL_SKIN_USER_DATA set, store caches there
-    so the app bundle stays tiny and weights download strictly on demand.
+    Resolution order:
+    1. Explicit LOCAL_SKIN_HOME override (tests and manual pins).
+    2. Configured shared model root (SHARED_AI_MODELS_DIR or location.json).
+    3. Default cross-app shared root if hf_cache or models already exists there.
+    4. Legacy source checkout beside ROOT_DIR if hf_cache or models exists there.
+    5. LOCAL_SKIN_USER_DATA override for installed desktop builds.
+    6. Default cross-app shared root on fresh installs.
     """
     env_home = os.environ.get("LOCAL_SKIN_HOME", "").strip()
-    if env_home:
-        return Path(env_home)
+    if env_home and "\x00" not in env_home:
+        p = Path(env_home).expanduser()
+        return p if p.is_absolute() else p.resolve()
+    configured = read_configured_root()
+    if configured is not None:
+        return configured
+    shared = default_shared_root()
+    if (shared / "hf_cache").exists() or (shared / "models").exists():
+        return shared
     if (ROOT_DIR / "hf_cache").exists() or (ROOT_DIR / "models").exists():
         return ROOT_DIR
     user_data = os.environ.get("LOCAL_SKIN_USER_DATA", "").strip()
-    if user_data:
-        return Path(user_data)
-    return ROOT_DIR
+    if user_data and "\x00" not in user_data:
+        ud = Path(user_data).expanduser()
+        if (ud / "hf_cache").exists() or (ud / "models").exists():
+            return ud
+    return shared
 
 
 def configure_hf_env() -> Path:
     """Pin Hugging Face cache to data_home() and prefer resumable Plain HTTP."""
     home = data_home()
-    hf_home = home / "hf_cache"
+    default_hf_home = home / "hf_cache"
+    cur_home = os.environ.get("HF_HOME", "").strip()
+    if cur_home and cur_home not in _MANAGED_HF_HOMES:
+        hf_home = Path(cur_home).expanduser()
+    else:
+        hf_home = default_hf_home
+        hf_home_str = str(hf_home)
+        os.environ["HF_HOME"] = hf_home_str
+        _MANAGED_HF_HOMES.add(hf_home_str)
     hf_hub = hf_home / "hub"
     hf_hub.mkdir(parents=True, exist_ok=True)
-    os.environ.setdefault("HF_HOME", str(hf_home))
-    os.environ.setdefault("HUGGINGFACE_HUB_CACHE", str(hf_hub))
+    hf_hub_str = str(hf_hub)
+    cur_hub = os.environ.get("HUGGINGFACE_HUB_CACHE", "").strip()
+    if not cur_hub or cur_hub in _MANAGED_HF_HUBS:
+        os.environ["HUGGINGFACE_HUB_CACHE"] = hf_hub_str
+        _MANAGED_HF_HUBS.add(hf_hub_str)
     os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
     os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "120")
     tok_file = hf_home / "token"
