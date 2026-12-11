@@ -343,18 +343,70 @@ def test_flux2_klein_ignores_duplicate_single_file_and_checks_complete_shards(tm
 
     # Partial text_encoder sharded index missing shard 2 must NOT pass.
     (snap / "transformer").mkdir()
+    (snap / "transformer" / "config.json").write_text("{}", encoding="utf-8")
     (snap / "transformer" / "diffusion_pytorch_model.safetensors").write_bytes(b"t" * 200)
     (snap / "vae").mkdir()
+    (snap / "vae" / "config.json").write_text("{}", encoding="utf-8")
     (snap / "vae" / "diffusion_pytorch_model.safetensors").write_bytes(b"v" * 200)
     (snap / "text_encoder").mkdir()
-    (snap / "text_encoder" / "model.safetensors.index.json").write_text(
-        json.dumps({"weight_map": {"a": "model-00001-of-00002.safetensors", "b": "model-00002-of-00002.safetensors"}}),
-        encoding="utf-8",
-    )
+    (snap / "text_encoder" / "config.json").write_text("{}", encoding="utf-8")
+    # Shard 1 arriving before model.safetensors.index.json must NOT pass.
     (snap / "text_encoder" / "model-00001-of-00002.safetensors").write_bytes(b"1" * 200)
     (blobs / "completed_blob").write_bytes(b"c" * 1024)
     assert not is_repo_installed(repo, min_bytes=100)
 
-    # Once shard 2 arrives, snapshot is complete and installed is True.
+    # Index referencing missing shard 2 must NOT pass.
+    (snap / "text_encoder" / "model.safetensors.index.json").write_text(
+        json.dumps({"weight_map": {"a": "model-00001-of-00002.safetensors", "b": "model-00002-of-00002.safetensors"}}),
+        encoding="utf-8",
+    )
+    assert not is_repo_installed(repo, min_bytes=100)
+
+    # Zero-byte shard 2 must NOT pass.
+    (snap / "text_encoder" / "model-00002-of-00002.safetensors").write_bytes(b"")
+    assert not is_repo_installed(repo, min_bytes=100)
+
+    # Path traversal in an index must NOT pass.
+    (snap / "text_encoder" / "model.safetensors.index.json").write_text(
+        json.dumps({"weight_map": {"a": "../model_index.json"}}),
+        encoding="utf-8",
+    )
+    assert not is_repo_installed(repo, min_bytes=100)
+
+    # Restore valid index + non-empty shard 2 (and add an incomplete extra variant index to ensure single-variant succeeds).
+    (snap / "text_encoder" / "model.safetensors.index.json").write_text(
+        json.dumps({"weight_map": {"a": "model-00001-of-00002.safetensors", "b": "model-00002-of-00002.safetensors"}}),
+        encoding="utf-8",
+    )
+    (snap / "text_encoder" / "pytorch_model.bin.index.json").write_text(
+        json.dumps({"weight_map": {"a": "missing.bin"}}),
+        encoding="utf-8",
+    )
     (snap / "text_encoder" / "model-00002-of-00002.safetensors").write_bytes(b"2" * 200)
     assert is_repo_installed(repo, min_bytes=100)
+
+    # SDXL-style optional [null, null] component must be skipped rather than causing permanent False.
+    (snap / "model_index.json").write_text(
+        json.dumps(
+            {
+                "transformer": ["diffusers", "Flux2Transformer2DModel"],
+                "vae": ["diffusers", "AutoencoderKLFlux2"],
+                "text_encoder": [None, None],
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert is_repo_installed(repo, min_bytes=100)
+
+    # Pruner removes previously cached ignored files (case-insensitive) and their unreferenced blobs.
+    from engine.downloader import _prune_ignored_cached_files
+
+    ignored_blob = blobs / "unused_single_file_blob"
+    ignored_blob.write_bytes(b"Z" * 512)
+    (snap / "flux-2-klein-4b.safetensors").symlink_to(ignored_blob)
+    (snap / "SAMPLE.JPG").write_bytes(b"img")
+    _prune_ignored_cached_files(repo, ["flux-2-klein-4b.safetensors", "*.jpg"])
+    assert not (snap / "flux-2-klein-4b.safetensors").exists()
+    assert not (snap / "SAMPLE.JPG").exists()
+    assert not ignored_blob.exists()
+    assert (blobs / "completed_blob").exists()

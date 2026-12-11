@@ -11,13 +11,65 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from engine.registry import get_model_spec, is_repo_installed, repo_cached_bytes
+from engine.registry import _repo_cache_dir, get_model_spec, is_repo_installed, repo_cached_bytes
 from engine.settings import bisenet_path, configure_hf_env
 
 BISENET_URL = (
     "https://github.com/yakhyo/face-parsing/releases/download/weights/resnet18.onnx"
 )
 BISENET_SHA256 = "0d9bd318e46987c3bdbfacae9e2c0f461cae1c6ac6ea6d43bbe541a91727e33f"
+
+
+def _matches_ignore(filename: str, ignores: List[str]) -> bool:
+    low = filename.lower()
+    return any(fnmatch.fnmatch(low, pat.lower()) for pat in ignores)
+
+
+def _prune_ignored_cached_files(repo_id: str, ignores: List[str]) -> None:
+    """Remove previously downloaded files now excluded by ignore_patterns so resumed ETA/disk stay accurate."""
+    if not ignores:
+        return
+    cdir = _repo_cache_dir(repo_id)
+    snaps = cdir / "snapshots"
+    blobs = cdir / "blobs"
+    if not snaps.is_dir():
+        return
+    candidate_blobs: set[Path] = set()
+    for snap in snaps.iterdir():
+        if not snap.is_dir():
+            continue
+        for entry in list(snap.rglob("*")):
+            if entry.is_dir():
+                continue
+            rel = entry.relative_to(snap).as_posix()
+            if not _matches_ignore(rel, ignores):
+                continue
+            try:
+                if entry.is_symlink():
+                    resolved = entry.resolve()
+                    if blobs.is_dir() and resolved.parent == blobs.resolve():
+                        candidate_blobs.add(resolved)
+                entry.unlink(missing_ok=True)
+            except OSError:
+                pass
+    if not candidate_blobs or not blobs.is_dir():
+        return
+    referenced: set[Path] = set()
+    for snap in snaps.iterdir():
+        if not snap.is_dir():
+            continue
+        for entry in snap.rglob("*"):
+            if entry.is_symlink():
+                try:
+                    referenced.add(entry.resolve())
+                except OSError:
+                    pass
+    for blob in candidate_blobs:
+        if blob not in referenced:
+            try:
+                blob.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def ensure_bisenet_weights(progress_cb: Optional[Callable[[str, int, str], None]] = None) -> Path:
@@ -129,6 +181,8 @@ class ModelDownloadManager:
             file_jobs: List[tuple[str, str, int]] = []
             total_bytes = 0
             for repo_id, only_file, ignores in targets:
+                if ignores and not only_file:
+                    _prune_ignored_cached_files(repo_id, ignores)
                 info = api.model_info(repo_id, files_metadata=True)
                 for sib in info.siblings or []:
                     fn = sib.rfilename
@@ -136,7 +190,7 @@ class ModelDownloadManager:
                         continue
                     if not only_file and (fn.startswith(".") or fn.endswith(".md")):
                         continue
-                    if ignores and any(fnmatch.fnmatch(fn, pat) for pat in ignores):
+                    if ignores and _matches_ignore(fn, ignores):
                         continue
                     sz = int(sib.size or 0)
                     file_jobs.append((repo_id, fn, sz))
@@ -158,6 +212,8 @@ class ModelDownloadManager:
 
             def _sample_loop() -> None:
                 while not stop_sampler.wait(1.0):
+                    if stop_sampler.is_set():
+                        break
                     now = time.perf_counter()
                     cur_b = sum(repo_cached_bytes(r) for r in repo_ids)
                     samples.append((now, cur_b))
@@ -167,6 +223,8 @@ class ModelDownloadManager:
                     pct = min(99.5, (100.0 * cur_b / total_bytes)) if total_bytes > 0 else 0.0
                     rem_mb = max(0.0, (total_bytes - cur_b) / (1024**2))
                     eta = round(rem_mb / rate) if rate > 0.05 else None
+                    if stop_sampler.is_set():
+                        break
                     self._update(
                         downloaded_mb=round(cur_b / (1024**2), 1),
                         pct=round(pct, 1),
@@ -196,6 +254,7 @@ class ModelDownloadManager:
                     self._update(done_files=done)
             finally:
                 stop_sampler.set()
+                sampler.join(timeout=2.0)
 
             if self._cancel.is_set():
                 return

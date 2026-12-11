@@ -134,27 +134,55 @@ def repo_cached_bytes(repo_id: str, *, include_incomplete: bool = True) -> int:
     return total
 
 
-def _component_weights_complete(comp_dir: Path) -> bool:
-    if not comp_dir.is_dir():
+_SHARDED_WEIGHT_RE = re.compile(r"-\d+-of-\d+\.(?:safetensors|bin)$", re.IGNORECASE)
+
+
+def _is_safe_nonempty_shard(comp_dir: Path, shard: str) -> bool:
+    if not isinstance(shard, str) or not shard.strip():
         return False
-    index_files = list(comp_dir.glob("*.safetensors.index.json"))
+    rel = Path(shard)
+    if rel.is_absolute() or ".." in rel.parts:
+        return False
+    target = comp_dir / rel
+    try:
+        return target.is_file() and target.stat().st_size > 0
+    except OSError:
+        return False
+
+
+def _component_weights_complete(comp_dir: Path) -> bool:
+    if not comp_dir.is_dir() or not (comp_dir / "config.json").is_file():
+        return False
+    index_files = list(comp_dir.glob("*.safetensors.index.json")) + list(comp_dir.glob("*.bin.index.json"))
     if index_files:
+        # A repo may include multiple variant indexes (e.g. fp16 + fp32); pass if any valid index is complete.
         for idx_path in index_files:
             try:
                 data = json.loads(idx_path.read_text(encoding="utf-8"))
                 wmap = data.get("weight_map") if isinstance(data, dict) else None
             except Exception:
-                return False
+                continue
             if not isinstance(wmap, dict) or not wmap:
-                return False
-            for shard in set(wmap.values()):
-                if not isinstance(shard, str) or not (comp_dir / shard).is_file():
-                    return False
-        return True
-    return any(
-        p.is_file() and p.suffix in (".safetensors", ".bin")
-        for p in comp_dir.iterdir()
-    )
+                continue
+            if all(_is_safe_nonempty_shard(comp_dir, shard) for shard in set(wmap.values())):
+                return True
+        return False
+    # Exclude partial sharded files when no index file is present yet (shard 1 sorts before *.index.json).
+    for p in comp_dir.iterdir():
+        if p.suffix not in (".safetensors", ".bin") or _SHARDED_WEIGHT_RE.search(p.name):
+            continue
+        try:
+            if p.is_file() and p.stat().st_size > 0:
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def _component_declared(val: Any) -> bool:
+    if isinstance(val, list):
+        return any(item is not None for item in val)
+    return val is not None
 
 
 def snapshot_is_complete(snap: Path) -> bool:
@@ -162,24 +190,22 @@ def snapshot_is_complete(snap: Path) -> bool:
     if not snap.is_dir():
         return False
     idx_file = snap / "model_index.json"
-    if idx_file.is_file():
-        try:
-            idx = json.loads(idx_file.read_text(encoding="utf-8"))
-        except Exception:
+    if not idx_file.is_file():
+        return False
+    try:
+        idx = json.loads(idx_file.read_text(encoding="utf-8"))
+    except Exception:
+        return False
+    if not isinstance(idx, dict):
+        return False
+    checked = 0
+    for comp in ("transformer", "unet", "vae", "text_encoder", "text_encoder_2"):
+        if not _component_declared(idx.get(comp)):
+            continue
+        checked += 1
+        if not _component_weights_complete(snap / comp):
             return False
-        if not isinstance(idx, dict):
-            return False
-        checked = 0
-        for comp in ("transformer", "unet", "vae", "text_encoder", "text_encoder_2"):
-            if idx.get(comp) is None:
-                continue
-            checked += 1
-            if not _component_weights_complete(snap / comp):
-                return False
-        return checked > 0
-    if (snap / "transformer" / "config.json").is_file():
-        return _component_weights_complete(snap / "transformer")
-    return False
+    return checked > 0
 
 
 def is_repo_installed(repo_id: str, filename: Optional[str] = None, min_bytes: int = 50_000_000) -> bool:
@@ -189,8 +215,12 @@ def is_repo_installed(repo_id: str, filename: Optional[str] = None, min_bytes: i
         return False
     if filename:
         for snap in snaps.iterdir():
-            if (snap / filename).is_file():
-                return True
+            target = snap / filename
+            try:
+                if target.is_file() and target.stat().st_size > 0:
+                    return True
+            except OSError:
+                continue
         return False
     # Diffusers repo is installed only when a complete snapshot has all required shards + non-partial blobs.
     if not any(snapshot_is_complete(snap) for snap in snaps.iterdir()):
