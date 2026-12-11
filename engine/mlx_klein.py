@@ -31,6 +31,7 @@ from engine.registry import (
     expand_prompt,
     fit_work_dims,
     skin_prompt,
+    snapshot_is_complete,
 )
 from engine.loras import resolve_lora_spec
 from engine.settings import configure_hf_env, data_home
@@ -75,7 +76,7 @@ def installed_snapshot(repo_id: str) -> Optional[str]:
     snaps = _repo_cache_dir(repo_id) / "snapshots"
     if not snaps.is_dir():
         return None
-    ready = [d for d in snaps.iterdir() if (d / "transformer").is_dir() and (d / "text_encoder").is_dir()]
+    ready = [d for d in snaps.iterdir() if snapshot_is_complete(d)]
     return str(max(ready, key=lambda d: d.stat().st_mtime)) if ready else None
 
 
