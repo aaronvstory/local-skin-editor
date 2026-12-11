@@ -27,8 +27,9 @@ def data_home() -> Path:
     6. Default cross-app shared root on fresh installs.
     """
     env_home = os.environ.get("LOCAL_SKIN_HOME", "").strip()
-    if env_home:
-        return Path(env_home).expanduser()
+    if env_home and "\x00" not in env_home:
+        p = Path(env_home).expanduser()
+        return p if p.is_absolute() else p.resolve()
     configured = read_configured_root()
     if configured is not None:
         return configured
@@ -38,23 +39,28 @@ def data_home() -> Path:
     if (ROOT_DIR / "hf_cache").exists() or (ROOT_DIR / "models").exists():
         return ROOT_DIR
     user_data = os.environ.get("LOCAL_SKIN_USER_DATA", "").strip()
-    if user_data:
-        return Path(user_data).expanduser()
+    if user_data and "\x00" not in user_data:
+        ud = Path(user_data).expanduser()
+        if (ud / "hf_cache").exists() or (ud / "models").exists():
+            return ud
     return shared
 
 
 def configure_hf_env() -> Path:
     """Pin Hugging Face cache to data_home() and prefer resumable Plain HTTP."""
     home = data_home()
-    hf_home = home / "hf_cache"
-    hf_hub = hf_home / "hub"
-    hf_hub.mkdir(parents=True, exist_ok=True)
-    hf_home_str = str(hf_home)
-    hf_hub_str = str(hf_hub)
+    default_hf_home = home / "hf_cache"
     cur_home = os.environ.get("HF_HOME", "").strip()
-    if not cur_home or cur_home in _MANAGED_HF_HOMES:
+    if cur_home and cur_home not in _MANAGED_HF_HOMES:
+        hf_home = Path(cur_home).expanduser()
+    else:
+        hf_home = default_hf_home
+        hf_home_str = str(hf_home)
         os.environ["HF_HOME"] = hf_home_str
         _MANAGED_HF_HOMES.add(hf_home_str)
+    hf_hub = hf_home / "hub"
+    hf_hub.mkdir(parents=True, exist_ok=True)
+    hf_hub_str = str(hf_hub)
     cur_hub = os.environ.get("HUGGINGFACE_HUB_CACHE", "").strip()
     if not cur_hub or cur_hub in _MANAGED_HF_HUBS:
         os.environ["HUGGINGFACE_HUB_CACHE"] = hf_hub_str

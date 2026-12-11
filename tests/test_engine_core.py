@@ -468,9 +468,13 @@ def test_shared_models_data_home_precedence_and_fallbacks(tmp_path, monkeypatch)
     assert shared_models.shared_models_root(create=True) == fresh_default
     assert fresh_default.is_dir()
 
-    # 6. LOCAL_SKIN_USER_DATA is used on fresh installs when explicitly provided and no shared root is populated.
+    # 6. Unpopulated LOCAL_SKIN_USER_DATA falls through to default_shared_root() so fresh Electron installs share models;
+    # populated legacy LOCAL_SKIN_USER_DATA keeps its existing cache without redownload.
     user_data = tmp_path / "desktop_user_data"
+    user_data.mkdir()
     monkeypatch.setenv("LOCAL_SKIN_USER_DATA", str(user_data))
+    assert settings.data_home() == fresh_default
+    (user_data / "hf_cache").mkdir()
     assert settings.data_home() == user_data
 
 
@@ -498,26 +502,33 @@ def test_shared_models_platform_paths_and_malformed_pointer(tmp_path, monkeypatc
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg_data"))
     assert shared_models.pointer_file() == tmp_path / "xdg_cfg" / "SharedAIModels" / "location.json"
     assert shared_models.default_shared_root() == tmp_path / "xdg_data" / "SharedAIModels"
-    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
-    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    # Relative XDG paths must be ignored per XDG Base Directory Spec
+    monkeypatch.setenv("XDG_CONFIG_HOME", "relative/cfg")
+    monkeypatch.setenv("XDG_DATA_HOME", "relative/data")
     assert shared_models.pointer_file().parts[-3:] == (".config", "SharedAIModels", "location.json")
     assert shared_models.default_shared_root().parts[-3:] == (".local", "share", "SharedAIModels")
 
-    bad_ptr = tmp_path / "bad_location.json"
-    bad_ptr.write_text("{not valid json", encoding="utf-8")
-    monkeypatch.setattr(shared_models, "pointer_file", lambda: bad_ptr)
-    assert shared_models.read_configured_root() is None
+    for payload in ("{not valid json", "[]", "null", "{}", '{"root": 123}', '{"root": "   "}', '{"root": "relative/path"}'):
+        bad_ptr = tmp_path / "bad_location.json"
+        bad_ptr.write_text(payload, encoding="utf-8")
+        monkeypatch.setattr(shared_models, "pointer_file", lambda p=bad_ptr: p)
+        assert shared_models.read_configured_root() is None
 
-    empty_ptr = tmp_path / "empty_location.json"
-    empty_ptr.write_text('{"root": "   "}', encoding="utf-8")
-    monkeypatch.setattr(shared_models, "pointer_file", lambda: empty_ptr)
-    assert shared_models.read_configured_root() is None
+    # UTF-8 BOM (written by Windows PowerShell 5.1 Set-Content -Encoding UTF8) must parse cleanly.
+    bom_ptr = tmp_path / "bom_location.json"
+    bom_target = tmp_path / "bom_models"
+    bom_ptr.write_bytes(b"\xef\xbb\xbf" + f'{{"root": "{bom_target.as_posix()}"}}'.encode("utf-8"))
+    monkeypatch.setattr(shared_models, "pointer_file", lambda: bom_ptr)
+    assert shared_models.read_configured_root() == bom_target
 
 
 def test_configure_hf_env_tracks_home_changes_and_respects_external_override(tmp_path, monkeypatch):
     import os
 
     from engine import settings
+
+    monkeypatch.setattr(settings, "_MANAGED_HF_HOMES", set())
+    monkeypatch.setattr(settings, "_MANAGED_HF_HUBS", set())
 
     home_a = tmp_path / "home_a"
     home_b = tmp_path / "home_b"
@@ -536,8 +547,9 @@ def test_configure_hf_env_tracks_home_changes_and_respects_external_override(tmp
     assert os.environ["HF_HOME"] == str(home_b / "hf_cache")
     assert os.environ["HUGGINGFACE_HUB_CACHE"] == str(home_b / "hf_cache" / "hub")
 
-    # An explicit external HF_HOME override is preserved.
-    external = str(tmp_path / "external_hf")
-    monkeypatch.setenv("HF_HOME", external)
-    settings.configure_hf_env()
-    assert os.environ["HF_HOME"] == external
+    # An explicit external HF_HOME override is preserved and aligns managed HUGGINGFACE_HUB_CACHE.
+    external = tmp_path / "external_hf"
+    monkeypatch.setenv("HF_HOME", str(external))
+    assert settings.configure_hf_env() == external
+    assert os.environ["HF_HOME"] == str(external)
+    assert os.environ["HUGGINGFACE_HUB_CACHE"] == str(external / "hub")

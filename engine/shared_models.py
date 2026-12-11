@@ -16,6 +16,17 @@ SHARED_DIR_NAME = "SharedAIModels"
 SHARED_ROOT_ENV = "SHARED_AI_MODELS_DIR"
 
 
+def _abs_env_path(name: str) -> Optional[Path]:
+    raw = os.environ.get(name, "").strip()
+    if not raw or "\x00" in raw:
+        return None
+    try:
+        p = Path(raw).expanduser()
+    except (OSError, ValueError, RuntimeError):
+        return None
+    return p if p.is_absolute() else None
+
+
 def pointer_file() -> Path:
     """Return the per-user location.json pointer file path."""
     if sys.platform == "darwin":
@@ -24,8 +35,7 @@ def pointer_file() -> Path:
         base = os.environ.get("APPDATA", "").strip()
         base_dir = Path(base).expanduser() if base else Path.home() / "AppData" / "Roaming"
         return base_dir / SHARED_DIR_NAME / "location.json"
-    xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
-    base_dir = Path(xdg).expanduser() if xdg else Path.home() / ".config"
+    base_dir = _abs_env_path("XDG_CONFIG_HOME") or (Path.home() / ".config")
     return base_dir / SHARED_DIR_NAME / "location.json"
 
 
@@ -37,27 +47,34 @@ def default_shared_root() -> Path:
         base = os.environ.get("LOCALAPPDATA", "").strip()
         base_dir = Path(base).expanduser() if base else Path.home() / "AppData" / "Local"
         return base_dir / SHARED_DIR_NAME
-    xdg = os.environ.get("XDG_DATA_HOME", "").strip()
-    base_dir = Path(xdg).expanduser() if xdg else Path.home() / ".local" / "share"
+    base_dir = _abs_env_path("XDG_DATA_HOME") or (Path.home() / ".local" / "share")
     return base_dir / SHARED_DIR_NAME
 
 
 def read_configured_root() -> Optional[Path]:
     """Return the explicitly configured shared root from env or location.json, else None."""
     env_val = os.environ.get(SHARED_ROOT_ENV, "").strip()
-    if env_val:
-        return Path(env_val).expanduser()
+    if env_val and "\x00" not in env_val:
+        try:
+            p = Path(env_val).expanduser()
+            return p if p.is_absolute() else p.resolve()
+        except (OSError, ValueError, RuntimeError):
+            pass
     ptr = pointer_file()
     try:
         if not ptr.is_file():
             return None
-        raw = json.loads(ptr.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        raw = json.loads(ptr.read_text(encoding="utf-8-sig"))
+        if isinstance(raw, dict):
+            root = raw.get("root")
+            if isinstance(root, str):
+                cleaned = root.strip()
+                if cleaned and "\x00" not in cleaned:
+                    candidate = Path(cleaned).expanduser()
+                    if candidate.is_absolute():
+                        return candidate
+    except (OSError, ValueError, RuntimeError):
         return None
-    if isinstance(raw, dict):
-        root = raw.get("root")
-        if isinstance(root, str) and root.strip():
-            return Path(root.strip()).expanduser()
     return None
 
 
