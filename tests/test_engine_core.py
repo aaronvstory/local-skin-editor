@@ -410,3 +410,134 @@ def test_flux2_klein_ignores_duplicate_single_file_and_checks_complete_shards(tm
     assert not (snap / "SAMPLE.JPG").exists()
     assert not ignored_blob.exists()
     assert (blobs / "completed_blob").exists()
+
+
+def test_shared_models_data_home_precedence_and_fallbacks(tmp_path, monkeypatch):
+    import json
+
+    from engine import settings, shared_models
+
+    fake_root = tmp_path / "repo_checkout"
+    (fake_root / "hf_cache").mkdir(parents=True)
+    fake_default_shared = tmp_path / "default_shared"
+    ptr_file = tmp_path / "cfg" / "location.json"
+    ptr_file.parent.mkdir(parents=True)
+    ptr_target = tmp_path / "pointer_models"
+    ptr_file.write_text(json.dumps({"root": str(ptr_target)}), encoding="utf-8")
+
+    monkeypatch.setattr(settings, "ROOT_DIR", fake_root)
+    monkeypatch.setattr(settings, "default_shared_root", lambda: fake_default_shared)
+    monkeypatch.setattr(shared_models, "pointer_file", lambda: ptr_file)
+    monkeypatch.setattr(shared_models, "default_shared_root", lambda: fake_default_shared)
+    monkeypatch.delenv("LOCAL_SKIN_HOME", raising=False)
+    monkeypatch.delenv("SHARED_AI_MODELS_DIR", raising=False)
+    monkeypatch.delenv("LOCAL_SKIN_USER_DATA", raising=False)
+
+    # 1. LOCAL_SKIN_HOME takes precedence over SHARED_AI_MODELS_DIR and location.json.
+    local_override = tmp_path / "local_override"
+    env_shared = tmp_path / "env_shared"
+    monkeypatch.setenv("LOCAL_SKIN_HOME", str(local_override))
+    monkeypatch.setenv("SHARED_AI_MODELS_DIR", str(env_shared))
+    assert settings.data_home() == local_override
+
+    # 2. SHARED_AI_MODELS_DIR takes precedence over location.json and ROOT_DIR.
+    monkeypatch.delenv("LOCAL_SKIN_HOME", raising=False)
+    assert settings.data_home() == env_shared
+    assert shared_models.read_configured_root() == env_shared
+
+    # 3. location.json overrides legacy ROOT_DIR and routes data_home() to the configured shared directory.
+    monkeypatch.delenv("SHARED_AI_MODELS_DIR", raising=False)
+    assert shared_models.read_configured_root() == ptr_target
+    assert settings.data_home() == ptr_target
+
+    # 4. Existing default_shared_root() (with hf_cache or models) beats legacy ROOT_DIR when unconfigured.
+    ptr_file.unlink()
+    assert shared_models.read_configured_root() is None
+    assert settings.data_home() == fake_root  # legacy checkout fallback when default_shared has no caches
+    (fake_default_shared / "models").mkdir(parents=True)
+    assert settings.data_home() == fake_default_shared
+
+    # 5. Fresh install (no location.json, no caches in default_shared or ROOT_DIR) defaults to default_shared_root().
+    fresh_root = tmp_path / "fresh_repo"
+    fresh_root.mkdir()
+    fresh_default = tmp_path / "fresh_default_shared"
+    monkeypatch.setattr(settings, "ROOT_DIR", fresh_root)
+    monkeypatch.setattr(settings, "default_shared_root", lambda: fresh_default)
+    monkeypatch.setattr(shared_models, "default_shared_root", lambda: fresh_default)
+    assert settings.data_home() == fresh_default
+    assert shared_models.shared_models_root(create=True) == fresh_default
+    assert fresh_default.is_dir()
+
+    # 6. LOCAL_SKIN_USER_DATA is used on fresh installs when explicitly provided and no shared root is populated.
+    user_data = tmp_path / "desktop_user_data"
+    monkeypatch.setenv("LOCAL_SKIN_USER_DATA", str(user_data))
+    assert settings.data_home() == user_data
+
+
+def test_shared_models_platform_paths_and_malformed_pointer(tmp_path, monkeypatch):
+    from engine import shared_models
+
+    monkeypatch.delenv("SHARED_AI_MODELS_DIR", raising=False)
+
+    monkeypatch.setattr(shared_models.sys, "platform", "darwin")
+    assert shared_models.pointer_file().parts[-3:] == ("Application Support", "SharedAIModels", "location.json")
+    assert shared_models.default_shared_root().parts[-2:] == ("Application Support", "SharedAIModels")
+
+    monkeypatch.setattr(shared_models.sys, "platform", "win32")
+    monkeypatch.setenv("APPDATA", str(tmp_path / "Roaming"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "Local"))
+    assert shared_models.pointer_file() == tmp_path / "Roaming" / "SharedAIModels" / "location.json"
+    assert shared_models.default_shared_root() == tmp_path / "Local" / "SharedAIModels"
+    monkeypatch.delenv("APPDATA", raising=False)
+    monkeypatch.delenv("LOCALAPPDATA", raising=False)
+    assert shared_models.pointer_file().parts[-4:] == ("AppData", "Roaming", "SharedAIModels", "location.json")
+    assert shared_models.default_shared_root().parts[-3:] == ("AppData", "Local", "SharedAIModels")
+
+    monkeypatch.setattr(shared_models.sys, "platform", "linux")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg_cfg"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg_data"))
+    assert shared_models.pointer_file() == tmp_path / "xdg_cfg" / "SharedAIModels" / "location.json"
+    assert shared_models.default_shared_root() == tmp_path / "xdg_data" / "SharedAIModels"
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    assert shared_models.pointer_file().parts[-3:] == (".config", "SharedAIModels", "location.json")
+    assert shared_models.default_shared_root().parts[-3:] == (".local", "share", "SharedAIModels")
+
+    bad_ptr = tmp_path / "bad_location.json"
+    bad_ptr.write_text("{not valid json", encoding="utf-8")
+    monkeypatch.setattr(shared_models, "pointer_file", lambda: bad_ptr)
+    assert shared_models.read_configured_root() is None
+
+    empty_ptr = tmp_path / "empty_location.json"
+    empty_ptr.write_text('{"root": "   "}', encoding="utf-8")
+    monkeypatch.setattr(shared_models, "pointer_file", lambda: empty_ptr)
+    assert shared_models.read_configured_root() is None
+
+
+def test_configure_hf_env_tracks_home_changes_and_respects_external_override(tmp_path, monkeypatch):
+    import os
+
+    from engine import settings
+
+    home_a = tmp_path / "home_a"
+    home_b = tmp_path / "home_b"
+    monkeypatch.delenv("HF_HOME", raising=False)
+    monkeypatch.delenv("HUGGINGFACE_HUB_CACHE", raising=False)
+    monkeypatch.delenv("LOCAL_SKIN_HOME", raising=False)
+    monkeypatch.setenv("SHARED_AI_MODELS_DIR", str(home_a))
+
+    assert settings.configure_hf_env() == home_a / "hf_cache"
+    assert os.environ["HF_HOME"] == str(home_a / "hf_cache")
+    assert os.environ["HUGGINGFACE_HUB_CACHE"] == str(home_a / "hf_cache" / "hub")
+
+    # Switching to LOCAL_SKIN_HOME updates managed HF_HOME / HUGGINGFACE_HUB_CACHE cleanly.
+    monkeypatch.setenv("LOCAL_SKIN_HOME", str(home_b))
+    assert settings.configure_hf_env() == home_b / "hf_cache"
+    assert os.environ["HF_HOME"] == str(home_b / "hf_cache")
+    assert os.environ["HUGGINGFACE_HUB_CACHE"] == str(home_b / "hf_cache" / "hub")
+
+    # An explicit external HF_HOME override is preserved.
+    external = str(tmp_path / "external_hf")
+    monkeypatch.setenv("HF_HOME", external)
+    settings.configure_hf_env()
+    assert os.environ["HF_HOME"] == external
