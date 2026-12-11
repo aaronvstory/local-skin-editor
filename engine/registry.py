@@ -115,7 +115,7 @@ def _repo_cache_dir(repo_id: str) -> Path:
     return hf_home / "hub" / f"models--{repo_id.replace('/', '--')}"
 
 
-def repo_cached_bytes(repo_id: str) -> int:
+def repo_cached_bytes(repo_id: str, *, include_incomplete: bool = True) -> int:
     cdir = _repo_cache_dir(repo_id)
     if not cdir.exists():
         return 0
@@ -123,12 +123,63 @@ def repo_cached_bytes(repo_id: str) -> int:
     blobs = cdir / "blobs"
     if blobs.is_dir():
         for f in blobs.iterdir():
-            if f.is_file():
-                try:
-                    total += f.stat().st_size
-                except OSError:
-                    pass
+            if not f.is_file():
+                continue
+            if not include_incomplete and f.name.endswith(".incomplete"):
+                continue
+            try:
+                total += f.stat().st_size
+            except OSError:
+                pass
     return total
+
+
+def _component_weights_complete(comp_dir: Path) -> bool:
+    if not comp_dir.is_dir():
+        return False
+    index_files = list(comp_dir.glob("*.safetensors.index.json"))
+    if index_files:
+        for idx_path in index_files:
+            try:
+                data = json.loads(idx_path.read_text(encoding="utf-8"))
+                wmap = data.get("weight_map") if isinstance(data, dict) else None
+            except Exception:
+                return False
+            if not isinstance(wmap, dict) or not wmap:
+                return False
+            for shard in set(wmap.values()):
+                if not isinstance(shard, str) or not (comp_dir / shard).is_file():
+                    return False
+        return True
+    return any(
+        p.is_file() and p.suffix in (".safetensors", ".bin")
+        for p in comp_dir.iterdir()
+    )
+
+
+def snapshot_is_complete(snap: Path) -> bool:
+    """True only when a diffusers snapshot has all required model weight shards on disk."""
+    if not snap.is_dir():
+        return False
+    idx_file = snap / "model_index.json"
+    if idx_file.is_file():
+        try:
+            idx = json.loads(idx_file.read_text(encoding="utf-8"))
+        except Exception:
+            return False
+        if not isinstance(idx, dict):
+            return False
+        checked = 0
+        for comp in ("transformer", "unet", "vae", "text_encoder", "text_encoder_2"):
+            if idx.get(comp) is None:
+                continue
+            checked += 1
+            if not _component_weights_complete(snap / comp):
+                return False
+        return checked > 0
+    if (snap / "transformer" / "config.json").is_file():
+        return _component_weights_complete(snap / "transformer")
+    return False
 
 
 def is_repo_installed(repo_id: str, filename: Optional[str] = None, min_bytes: int = 50_000_000) -> bool:
@@ -138,18 +189,13 @@ def is_repo_installed(repo_id: str, filename: Optional[str] = None, min_bytes: i
         return False
     if filename:
         for snap in snaps.iterdir():
-            if (snap / filename).exists():
+            if (snap / filename).is_file():
                 return True
         return False
-    # Diffusers repo is installed once a snapshot has model_index.json or transformer/config.json + safetensors blobs.
-    has_index = False
-    for snap in snaps.iterdir():
-        if (snap / "model_index.json").exists() or (snap / "transformer" / "config.json").exists():
-            has_index = True
-            break
-    if not has_index:
+    # Diffusers repo is installed only when a complete snapshot has all required shards + non-partial blobs.
+    if not any(snapshot_is_complete(snap) for snap in snaps.iterdir()):
         return False
-    return repo_cached_bytes(repo_id) >= min_bytes
+    return repo_cached_bytes(repo_id, include_incomplete=False) >= min_bytes
 
 
 class BaseSkinEngine:
@@ -296,6 +342,8 @@ class Flux2KleinEngine(BaseSkinEngine):
         best_for="Natural Skin Pores, Generative Expand & AI Edit",
         capabilities=["Skin Realism", "Generative Expand", "AI Edit", "Sigma-Lie", "ID Lock"],
         pipeline_type="flux2_klein",
+        # Skip the duplicate 7.4 GB single-file ComfyUI checkpoint and sample photos; diffusers & mflux only read the component subfolders.
+        ignore_patterns=["flux-2-klein-4b.safetensors", "*.jpg", "*.jpeg", "*.png", "*.webp"],
         description="4-step editing-native FLUX.2 model (Apache 2.0). Powers natural skin pores, 72.5 MB Generative Expand, and AI instruction edits.",
     )
 
@@ -849,6 +897,7 @@ def list_models_status() -> List[Dict[str, Any]]:
                 "role": sp.role,
                 "license": sp.license,
                 "est_gb": sp.est_gb,
+                "cached_bytes": cached_b,
                 "cached_gb": round(cached_b / (1024**3), 2),
                 "installed": installed,
                 "recommended": sp.recommended,

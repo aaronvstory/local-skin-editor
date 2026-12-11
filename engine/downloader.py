@@ -7,6 +7,7 @@ import hashlib
 import threading
 import time
 import urllib.request
+from collections import deque
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
@@ -150,17 +151,19 @@ class ModelDownloadManager:
             # Background byte-rate sampler so UI progress moves smoothly on multi-GB shards.
             stop_sampler = threading.Event()
             repo_ids = list(dict.fromkeys(r for r, _, _ in targets))
-            t_prev = time.perf_counter()
-            b_prev = sum(repo_cached_bytes(r) for r in repo_ids)
+            samples: deque[tuple[float, int]] = deque(
+                [(time.perf_counter(), sum(repo_cached_bytes(r) for r in repo_ids))],
+                maxlen=6,
+            )
 
             def _sample_loop() -> None:
-                nonlocal t_prev, b_prev
                 while not stop_sampler.wait(1.0):
                     now = time.perf_counter()
                     cur_b = sum(repo_cached_bytes(r) for r in repo_ids)
-                    dt = max(0.2, now - t_prev)
-                    rate = max(0.0, (cur_b - b_prev) / dt / (1024**2))
-                    t_prev, b_prev = now, cur_b
+                    samples.append((now, cur_b))
+                    old_t, old_b = samples[0]
+                    dt = max(0.2, now - old_t)
+                    rate = max(0.0, (cur_b - old_b) / dt / (1024**2))
                     pct = min(99.5, (100.0 * cur_b / total_bytes)) if total_bytes > 0 else 0.0
                     rem_mb = max(0.0, (total_bytes - cur_b) / (1024**2))
                     eta = round(rem_mb / rate) if rate > 0.05 else None

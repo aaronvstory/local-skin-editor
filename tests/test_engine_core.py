@@ -300,3 +300,61 @@ def test_v14_models_and_loras_api(tmp_path, monkeypatch):
     assert imp.status_code == 200
     assert imp.json()["lora"]["id"] == "local:my_skin_lora.safetensors"
     assert any(x["id"] == "local:my_skin_lora.safetensors" for x in imp.json()["loras"])
+
+
+def test_flux2_klein_ignores_duplicate_single_file_and_checks_complete_shards(tmp_path, monkeypatch):
+    import fnmatch
+    import json
+    from engine.registry import is_repo_installed, repo_cached_bytes
+
+    spec = get_model_spec("flux2_klein")
+    assert spec is not None
+    assert any(fnmatch.fnmatch("flux-2-klein-4b.safetensors", pat) for pat in spec.ignore_patterns)
+    assert any(fnmatch.fnmatch("editing.jpg", pat) for pat in spec.ignore_patterns)
+    assert not any(
+        fnmatch.fnmatch("transformer/diffusion_pytorch_model.safetensors", pat) for pat in spec.ignore_patterns
+    )
+
+    monkeypatch.setenv("LOCAL_SKIN_HOME", str(tmp_path))
+    monkeypatch.delenv("HF_HOME", raising=False)
+    monkeypatch.delenv("HUGGINGFACE_HUB_CACHE", raising=False)
+    repo = "example-org/test-flux2"
+    cdir = tmp_path / "hf_cache" / "hub" / f"models--{repo.replace('/', '--')}"
+    blobs = cdir / "blobs"
+    snap = cdir / "snapshots" / "rev1"
+    blobs.mkdir(parents=True)
+    snap.mkdir(parents=True)
+
+    (snap / "model_index.json").write_text(
+        json.dumps(
+            {
+                "transformer": ["diffusers", "Flux2Transformer2DModel"],
+                "vae": ["diffusers", "AutoencoderKLFlux2"],
+                "text_encoder": ["transformers", "Qwen3ForCausalLM"],
+            }
+        ),
+        encoding="utf-8",
+    )
+    # Only an .incomplete blob + model_index.json must NOT be reported as installed.
+    (blobs / "abc.incomplete").write_bytes(b"x" * 2048)
+    assert repo_cached_bytes(repo, include_incomplete=True) == 2048
+    assert repo_cached_bytes(repo, include_incomplete=False) == 0
+    assert not is_repo_installed(repo, min_bytes=100)
+
+    # Partial text_encoder sharded index missing shard 2 must NOT pass.
+    (snap / "transformer").mkdir()
+    (snap / "transformer" / "diffusion_pytorch_model.safetensors").write_bytes(b"t" * 200)
+    (snap / "vae").mkdir()
+    (snap / "vae" / "diffusion_pytorch_model.safetensors").write_bytes(b"v" * 200)
+    (snap / "text_encoder").mkdir()
+    (snap / "text_encoder" / "model.safetensors.index.json").write_text(
+        json.dumps({"weight_map": {"a": "model-00001-of-00002.safetensors", "b": "model-00002-of-00002.safetensors"}}),
+        encoding="utf-8",
+    )
+    (snap / "text_encoder" / "model-00001-of-00002.safetensors").write_bytes(b"1" * 200)
+    (blobs / "completed_blob").write_bytes(b"c" * 1024)
+    assert not is_repo_installed(repo, min_bytes=100)
+
+    # Once shard 2 arrives, snapshot is complete and installed is True.
+    (snap / "text_encoder" / "model-00002-of-00002.safetensors").write_bytes(b"2" * 200)
+    assert is_repo_installed(repo, min_bytes=100)
